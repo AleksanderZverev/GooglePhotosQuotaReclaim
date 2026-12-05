@@ -1,0 +1,109 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { SourceTextModule, SyntheticModule } from 'node:vm';
+import { downloadOriginal } from '../lib/download.mjs';
+
+const url = 'https://photos.google.com/download?token=test';
+const mediaUrl = 'https://lh3.googleusercontent.com/original';
+
+function mockCdp() {
+  return {
+    cookiesFor: [],
+    async evaluate(expression) {
+      assert.match(expression, /pLFTfd/);
+      return JSON.stringify([['wrb.fr', 'pLFTfd', JSON.stringify([[url]])]]);
+    },
+    async send(method, { urls }) {
+      assert.equal(method, 'Network.getCookies');
+      this.cookiesFor.push(...urls);
+      return { cookies: urls[0] === url ? [{ name: 'test', value: 'session' }] : [] };
+    },
+  };
+}
+
+async function tempDir(t) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'gphotos-download-test-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+test('downloads preserve bytes, separate equal original filenames and scope cookies per redirect', async t => {
+  const dir = await tempDir(t);
+  const cdp = mockCdp();
+  const bytes = Buffer.from([255, 216, 0, 0, 255, 217]);
+  const fetchFile = async (target, options) => {
+    assert.equal(options.redirect, 'manual');
+    if (target.href === url) {
+      assert.equal(options.headers.cookie, 'test=session');
+      return Response.redirect(mediaUrl);
+    }
+    assert.equal(target.href, mediaUrl);
+    assert.equal(options.headers.cookie, undefined);
+    return new Response(bytes, { headers: { 'content-type': 'image/jpeg', 'content-length': String(bytes.length) } });
+  };
+  const first = await downloadOriginal(cdp, { path: '/u/1/' }, { mediaKey: 'item1', filename: 'IMG.jpg' }, dir, fetchFile);
+  const second = await downloadOriginal(cdp, { path: '/u/1/' }, { mediaKey: 'item2', filename: 'IMG.jpg' }, dir, fetchFile);
+  assert.notEqual(path.basename(first), path.basename(second));
+  assert.deepEqual(await fs.readFile(first), bytes);
+  assert.deepEqual(await fs.readFile(second), bytes);
+  assert.deepEqual(cdp.cookiesFor, [url, mediaUrl, url, mediaUrl]);
+});
+
+test('incomplete media and non-Google redirects leave nothing to match', async t => {
+  const dir = await tempDir(t);
+  const cdp = mockCdp();
+  const item = { mediaKey: 'item', filename: 'clip.mp4' };
+  await assert.rejects(downloadOriginal(cdp, { path: '/' }, item, dir, async () =>
+    new Response('partial', { headers: { 'content-type': 'video/mp4', 'content-length': '100' } })), /incomplete/);
+  await assert.rejects(downloadOriginal(cdp, { path: '/' }, item, dir, async () =>
+    Response.redirect('https://example.net/original')), /outside the supported download hosts/);
+  assert.deepEqual(await fs.readdir(path.join(dir, 'automatic')), []);
+  assert.deepEqual(cdp.cookiesFor, [url, url]);
+});
+
+test('album download skips quota-free, out-of-scope and completed entries and retries failures', async () => {
+  const manifest = ['first', 'retry', 'existing', 'free', 'outside', 'trashed'].map(mediaKey => ({
+    mediaKey, filename: 'same.jpg', consumesQuota: mediaKey !== 'free',
+  }));
+  Object.assign(manifest[2], { downloaded: true, downloadedAs: '/existing' });
+  manifest[5].trashedAt = 'now';
+  const attempts = [];
+  let stopped = false;
+  let fail = true;
+  const mocks = {
+    'node:fs': { default: { statSync: () => ({ isFile: () => true }) } },
+    '../lib/cdp.mjs': { connectCdp: async () => ({ close() {} }) },
+    '../lib/rpc.mjs': {
+      getTokens: async () => ({}),
+      enumerateAll: async (_, __, { albumId }) => (albumId === 'album-1'
+        ? [['first'], ['retry'], ['existing']] : [['first'], ['free'], ['trashed']]),
+    },
+    '../lib/manifest.mjs': { readManifest: () => manifest, writeManifest() {} },
+    '../lib/config.mjs': { DOWNLOADS_DIR: '/downloads' },
+    '../lib/download.mjs': { downloadOriginal: async (_, __, item) => {
+      attempts.push(item.mediaKey);
+      if (item.mediaKey === 'retry' && fail) throw new Error('transfer interrupted');
+      return `/downloads/${item.mediaKey}.jpg`;
+    } },
+    '../lib/sse.mjs': { isStopRequested: () => stopped, log() {}, opStart() {}, opEnd() {} },
+  };
+  const mod = new SourceTextModule(await fs.readFile(new URL('../steps/downloadStep.mjs', import.meta.url), 'utf8'));
+  await mod.link(name => new SyntheticModule(Object.keys(mocks[name]), function () {
+    for (const [key, val] of Object.entries(mocks[name])) this.setExport(key, val);
+  }));
+  await mod.evaluate();
+  const options = { albumIds: ['album-1', 'album-2'] };
+  assert.equal((await mod.namespace.downloadAlbumsStep(options)).errors, 1);
+  assert.deepEqual(attempts, ['first', 'retry']);
+  assert.equal(manifest[0].downloadedAs, '/downloads/first.jpg');
+  assert.equal(manifest[1].downloaded, undefined);
+  stopped = true;
+  assert.equal((await mod.namespace.downloadAlbumsStep(options)).stopped, true);
+  fail = false;
+  stopped = false;
+  assert.equal((await mod.namespace.downloadAlbumsStep(options)).downloaded, 1);
+  assert.deepEqual(attempts, ['first', 'retry', 'retry']);
+});

@@ -57,6 +57,12 @@ This is only needed for items added by an older version of the scan script, or f
 
 ---
 
+## Automatic downloads from selected albums
+
+`scanFullStep({ albumIds, downloadOriginals: true })` downloads after the scan and album snapshot finish, in the same operation. `downloadAlbumsStep({ albumIds })` re-enumerates the selected albums to retry missing files without rescanning quota. Both use the selected album media IDs and dedup keys to scope the quota manifest. Already-trashed, completed, and locally linked files are skipped.
+
+`pLFTfd` returns the single-item download URL through Chrome. Node streams media from allowed Google hosts, requests only cookies applicable to each URL, and rejects redirects outside those hosts. A nonempty completed file is renamed from `.part` below `downloads/automatic/` and linked directly through `downloadedAs`. The manual Match operation only considers regular files in the downloads root. Stop is cooperative between files; retry logs are per item.
+
 ## opTrashReupload({ mediaKeys?, saveAlbumsFirst? })
 
 **Purpose:** The destructive core step. Trashes items from Google Photos and pushes local files to Pixel via ADB.

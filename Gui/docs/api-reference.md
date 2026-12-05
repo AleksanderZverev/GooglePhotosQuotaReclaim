@@ -87,6 +87,16 @@ Runs: `opScan`
 
 ---
 
+## POST /api/scan-full
+
+Scan quota, enrich keys, and save album memberships. Pass `{ "albumIds": ["..."], "downloadOriginals": true }` to download missing originals from those albums before the operation ends. Automatic downloads require a nonempty album selection.
+
+## POST /api/download-albums
+
+Pass `{ "albumIds": ["..."] }` to download missing originals for scanned quota-consuming items in those albums. The operation links completed files in the manifest and reports progress via SSE. `POST /api/stop` stops before the next file.
+
+---
+
 ## POST /api/enrich
 
 Fill in missing `dedupKey` values by re-enumerating the library.

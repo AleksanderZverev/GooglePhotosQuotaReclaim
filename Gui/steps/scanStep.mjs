@@ -2,6 +2,7 @@ import { connectCdp } from '../lib/cdp.mjs';
 import { getTokens, callRpc, enumerateAll, enumerateAlbumCached, batchQuotaInfo, listAllAlbums, clearAlbumsCache } from '../lib/rpc.mjs';
 import { readManifest, writeManifest } from '../lib/manifest.mjs';
 import { log, opStart, opEnd } from '../lib/sse.mjs';
+import { downloadMissingItems, validAlbumIds } from './downloadStep.mjs';
 
 async function enumerateLibrary(cdp, tokens) {
   const items = [];
@@ -229,12 +230,14 @@ async function enrichDedupKeys(cdp, tokens, manifest) {
   return enriched;
 }
 
-export async function scanFullStep({ albumIds } = {}) {
+export async function scanFullStep({ albumIds, downloadOriginals = false } = {}) {
   clearAlbumsCache(); // fresh fetch on every explicit scan
   const scanAll = !albumIds?.length;
   opStart('scan-full');
-  const cdp = await connectCdp();
+  let cdp;
   try {
+    if (downloadOriginals && !validAlbumIds(albumIds)) throw new Error('Automatic download requires selected albums');
+    cdp = await connectCdp();
     const tokens = await getTokens(cdp);
     log(`Scanning... (account: ${tokens.path})`);
 
@@ -269,14 +272,15 @@ export async function scanFullStep({ albumIds } = {}) {
     await enrichDedupKeys(cdp, tokens, manifest);
     await saveAlbumMemberships(cdp, manifest, albumIds);
 
+    const download = downloadOriginals ? await downloadMissingItems(cdp, tokens, manifest, rawItems) : null;
     const totalQuota = manifest.filter(i => i.consumesQuota).length;
-    const summary = `Done. ${totalQuota} quota items ready for processing.`;
-    log(summary, 'success');
-    opEnd('scan-full', true, summary);
-    return { ok: true, added: newEntries.length };
+    const summary = `Scan complete. ${totalQuota} quota items found.${download ? ` ${download.summary}` : ''}`;
+    const ok = download?.ok ?? true;
+    opEnd('scan-full', ok, summary);
+    return { ok, added: newEntries.length, download };
   } catch (err) {
     log(`Scan failed: ${err.message}`, 'error');
     opEnd('scan-full', false, err.message);
     return { ok: false, error: err.message };
-  } finally { cdp.close(); }
+  } finally { cdp?.close(); }
 }

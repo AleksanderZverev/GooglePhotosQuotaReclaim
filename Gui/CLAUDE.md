@@ -54,6 +54,7 @@ restore    →  + albumsRestored=true
 | Файл | Операция API | Шаг |
 |------|-------------|-----|
 | `scanStep.mjs` | `/api/scan`, `/api/scan-full` | 2 — scan+enrich+saveAlbumMemberships |
+| `downloadStep.mjs` | `/api/download-albums` | Downloads missing originals in the selected albums; also called inline by scan-full when requested |
 | `enrichStep.mjs` | `/api/enrich` | 3 — standalone dedupKey enrich |
 | `miscSteps.mjs` | `/api/match`, `/api/cleanup-pixel`, `/api/switch-account`, `/api/push-folder` | разные |
 | `trashReuploadStep.mjs` | `/api/trash-reupload` | 4 — необратимый шаг |

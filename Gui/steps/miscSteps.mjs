@@ -38,7 +38,7 @@ export async function matchManifestStep() {
   opStart('match');
   try {
     if (!fs.existsSync(DOWNLOADS_DIR)) throw new Error(`downloads/ not found at ${DOWNLOADS_DIR}`);
-    const downloadFiles = fs.readdirSync(DOWNLOADS_DIR);
+    const downloadFiles = fs.readdirSync(DOWNLOADS_DIR, { withFileTypes: true }).filter(f => f.isFile()).map(f => f.name);
     const downloadMap = new Map(downloadFiles.map(f => [f.toLowerCase(), path.join(DOWNLOADS_DIR, f)]));
     // Map from basename-without-extension → first matching full path (for fallback)
     const downloadMapNoExt = new Map();
@@ -86,7 +86,7 @@ export async function matchAlbumsStep({ albumIds }) {
   const cdp = await connectCdp();
   try {
     if (!fs.existsSync(DOWNLOADS_DIR)) throw new Error(`downloads/ not found at ${DOWNLOADS_DIR}`);
-    const downloadFiles = fs.readdirSync(DOWNLOADS_DIR);
+    const downloadFiles = fs.readdirSync(DOWNLOADS_DIR, { withFileTypes: true }).filter(f => f.isFile()).map(f => f.name);
     const downloadMap = new Map(downloadFiles.map(f => [f.toLowerCase(), f]));
     log(`${downloadFiles.length} files in downloads/`);
     const tokens = await getTokens(cdp);

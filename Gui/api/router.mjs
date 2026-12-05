@@ -14,6 +14,7 @@ import { enrichStep } from '../steps/enrichStep.mjs';
 import { restoreAlbumsStep } from '../steps/albumsStep.mjs';
 import { trashReuploadStep, repushStep } from '../steps/trashReuploadStep.mjs';
 import { verifyStep } from '../steps/verifyStep.mjs';
+import { downloadAlbumsStep } from '../steps/downloadStep.mjs';
 import { cleanupPixelStep, matchManifestStep, matchAlbumsStep, switchAccountStep, pushFolderStep } from '../steps/miscSteps.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -146,6 +147,7 @@ function handleChromeInfoRequest(res) {
 function buildOperationsMap(body) {
   return {
     '/api/scan-full':      () => scanFullStep(body),
+    '/api/download-albums': () => downloadAlbumsStep(body),
     '/api/scan':           () => scanStep(body),
     '/api/enrich':         () => enrichStep(),
     '/api/trash-reupload': () => trashReuploadStep(body),

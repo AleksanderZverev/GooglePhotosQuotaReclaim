@@ -46,6 +46,7 @@ aside { grid-row: 1 / 3; border-right: 1px solid var(--border); display: flex; f
 .sidebar-header span { font-weight: 600; font-size: 13px; }
 #loadAlbumsBtn { font-size: 12px; padding: 4px 10px; margin-left: auto; }
 #albumList { flex: 1; overflow-y: auto; padding: 8px; }
+#albumFilter { margin: 8px 10px 0; min-width: 0; padding: 5px 8px; color: var(--text); background: transparent; border: 1px solid var(--border); border-radius: 6px; }
 .album-item { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 6px; cursor: pointer; user-select: none; }
 .album-item:hover { background: rgba(255,255,255,.04); }
 
@@ -244,6 +245,7 @@ button.small { padding: 4px 12px; font-size: 12px; }
       <button class="help-btn" onclick="showPopup('albums')" title="?">?</button>
       <button class="small" id="loadAlbumsBtn" onclick="loadAlbums()">Load</button>
     </div>
+    <input id="albumFilter" type="search" placeholder="Filter albums…" aria-label="Filter albums" oninput="renderAlbums()" disabled>
     <div id="albumList"><div class="empty" id="albumListEmpty">Albums are loaded from <b>Google Photos in Chrome</b> — not from the Pixel.<br><br>Connect Chrome (green CDP badge) then click Load.</div></div>
     <div class="sidebar-footer">
       <span id="selCount"></span>
@@ -300,6 +302,10 @@ button.small { padding: 4px 12px; font-size: 12px; }
               <input type="checkbox" class="custom-chk" id="chk-scan-all" onchange="onScanAllChange()">
               <span id="chk-scan-all-label">Scan all library (ignore album selection)</span>
             </label>
+            <label class="step-extra">
+              <input type="checkbox" class="custom-chk" id="chk-auto-download" disabled>
+              <span id="chk-auto-download-label">Download originals from selected albums after scanning</span>
+            </label>
           </div>
           <div style="display:flex;flex-direction:column;gap:4px;flex-shrink:0">
             <button class="small primary step-btn" id="btn-scan-full" onclick="runScanFull()" disabled>Scan</button>
@@ -317,6 +323,8 @@ button.small { padding: 4px 12px; font-size: 12px; }
           </div>
           <div style="display:flex;flex-direction:column;gap:4px;flex-shrink:0">
             <button class="small primary step-btn" id="btn-match" onclick="matchAlbums()" disabled>Match</button>
+            <button class="small step-btn" id="btn-download-missing" onclick="downloadSelectedAlbums()" disabled>Download missing</button>
+            <button class="small step-btn" id="btn-stop-download" onclick="stopAlbumDownload()" hidden>Stop</button>
             <button class="small step-btn" id="btn-view-unmatched" onclick="showUnmatchedItems()" disabled>Unmatched</button>
           </div>
         </div>
@@ -455,6 +463,8 @@ button.small { padding: 4px 12px; font-size: 12px; }
 const API = '';
 let sse = null;
 let albums = [];
+const selectedAlbumIds = new Set();
+let albumsLoaded = false;
 let currentOp = null;
 let manifestStats = {};
 let modalDismissable = true;
@@ -477,6 +487,9 @@ const LANGS = {
     albums: 'Albums',
     albumsEmpty: 'Albums are loaded from <b>Google Photos in Chrome</b> — not from the Pixel.<br><br>Connect Chrome (green CDP badge) then click Load.',
     albumsNone: 'No albums found in this Google account.<br><small>Albums are fetched from Google Photos in Chrome.</small>',
+    albumFilter: 'Filter albums…', noAlbumMatches: 'No matching albums',
+    albumCounts: (shown, total, selected) => `${shown}/${total} shown · ${selected} selected`,
+    autoDownload: 'Download originals from selected albums after scanning', btnDownloadMissing: 'Download missing',
     load: 'Load',
     reload: 'Reload',
     all: 'Select all',
@@ -665,6 +678,9 @@ When you click Load, the app asks Chrome to fetch your album list using the same
     albums: 'Альбомы',
     albumsEmpty: 'Альбомы загружаются из <b>Google Photos в Chrome</b> — не с Pixel.<br><br>Подключи Chrome (зелёный CDP) и нажми «Загрузить».',
     albumsNone: 'Альбомы не найдены в этом Google-аккаунте.<br><small>Альбомы загружаются из Google Photos в Chrome.</small>',
+    albumFilter: 'Фильтр альбомов…', noAlbumMatches: 'Нет подходящих альбомов',
+    albumCounts: (shown, total, selected) => `${shown}/${total} показано · ${selected} выбрано`,
+    autoDownload: 'Скачать оригиналы из выбранных альбомов после сканирования', btnDownloadMissing: 'Скачать недостающие',
     load: 'Загрузить',
     reload: 'Обновить',
     all: 'Выбрать все',
@@ -853,6 +869,9 @@ ADB нужен только для шагов <b>Удалить + залить</
     albums: '相簿',
     albumsEmpty: '相簿是從 <b>Chrome 裡的 Google 相簿</b> 載入，不是從 Pixel。<br><br>請先連上 Chrome（CDP 徽章變綠），再按「載入」。',
     albumsNone: '此 Google 帳戶沒有相簿。<br><small>相簿是從 Chrome 裡的 Google 相簿取得。</small>',
+    albumFilter: '篩選相簿…', noAlbumMatches: '沒有符合的相簿',
+    albumCounts: (shown, total, selected) => `顯示 ${shown}/${total} · 已選 ${selected}`,
+    autoDownload: '掃描後下載所選相簿的原始檔', btnDownloadMissing: '下載缺少的檔案',
     load: '載入',
     reload: '重新載入',
     all: '全選',
@@ -1041,6 +1060,9 @@ Pixel 上的 Google 相簿接著會備份這些檔案——而 Pixel 1 有永久
     albums: '相册',
     albumsEmpty: '相册从 <b>Chrome 中的 Google 相册</b> 加载，而不是从 Pixel。<br><br>请先连接 Chrome（CDP 徽章变绿），再点击“加载”。',
     albumsNone: '此 Google 帐号没有相册。<br><small>相册从 Chrome 中的 Google 相册获取。</small>',
+    albumFilter: '筛选相册…', noAlbumMatches: '没有匹配的相册',
+    albumCounts: (shown, total, selected) => `显示 ${shown}/${total} · 已选 ${selected}`,
+    autoDownload: '扫描后下载所选相册的原始文件', btnDownloadMissing: '下载缺少的文件',
     load: '加载',
     reload: '重新加载',
     all: '全选',
@@ -1229,6 +1251,9 @@ Pixel 上的 Google 相册接着会备份这些文件——而 Pixel 1 有永久
     albums: 'アルバム',
     albumsEmpty: 'アルバムは Pixel からではなく、<b>Chrome 内の Google フォト</b> から読み込みます。<br><br>Chrome を接続して（CDP バッジが緑）、「読み込み」を押してください。',
     albumsNone: 'この Google アカウントにアルバムはありません。<br><small>アルバムは Chrome 内の Google フォトから取得します。</small>',
+    albumFilter: 'アルバムを絞り込む…', noAlbumMatches: '一致するアルバムがありません',
+    albumCounts: (shown, total, selected) => `${shown}/${total} 件表示 · ${selected} 件選択`,
+    autoDownload: 'スキャン後に選択したアルバムのオリジナルをダウンロード', btnDownloadMissing: '未取得分をダウンロード',
     load: '読み込み',
     reload: '再読み込み',
     all: 'すべて選択',
@@ -1553,6 +1578,13 @@ function applyLang() {
   setText('btn-view-scanned', t('btnViewScanned'));
   setText('chk-scan-all-label', t('chkScanAll'));
   setText('btn-match', t('btnMatch'));
+  setText('btn-download-missing', t('btnDownloadMissing'));
+  setText('btn-stop-download', t('btnStop'));
+  setText('chk-auto-download-label', t('autoDownload'));
+  const filter = document.getElementById('albumFilter');
+  filter.placeholder = t('albumFilter');
+  filter.setAttribute('aria-label', t('albumFilter'));
+  if (albumsLoaded) renderAlbums();
   setText('btn-view-unmatched', t('btnViewUnmatched'));
   setText('viewer-close-btn', t('viewerClose'));
   const vsearch = document.getElementById('viewer-search');
@@ -1588,7 +1620,7 @@ function applyLang() {
   setText('log-title', t('logTitle'));
   setText('btn-clear-log', t('logClear'));
 
-  if (!albums.length) {
+  if (!albumsLoaded) {
     const list = document.getElementById('albumList');
     if (list) list.innerHTML = `<div class="empty">${t('albumsEmpty')}</div>`;
   }
@@ -1681,6 +1713,7 @@ function connectSSE() {
 
 const OP_TO_STEP = {
   'scan-full': 2,
+  'download-albums': 3,
   'match': 3,
   'trash-reupload': 4,
   'verify': 5,
@@ -1828,6 +1861,12 @@ function updateButtonStates() {
   setBtn('btn-scan-full', scanAll || sel.length > 0);
   setBtn('btn-view-scanned', (s.quota ?? 0) > 0);
   setBtn('btn-match', (s.quota ?? 0) > 0);
+  setBtn('btn-download-missing', sel.length > 0 && (s.quota ?? 0) > 0);
+  setBtn('chk-auto-download', !scanAll && sel.length > 0);
+  const stopDownload = document.getElementById('btn-stop-download');
+  stopDownload.hidden = currentOp !== 'download-albums' &&
+    !(currentOp === 'scan-full' && !scanAll && document.getElementById('chk-auto-download').checked);
+  if (stopDownload.hidden) stopDownload.disabled = false;
   setBtn('btn-view-unmatched', (s.quota ?? 0) > 0);
   setBtn('btn-trash-reupload', (s.downloaded ?? 0) > 0);
   const repushBtn = document.getElementById('btn-repush');
@@ -1881,16 +1920,16 @@ async function loadAlbums() {
   btn.disabled = true;
   try {
     const r = await fetch(`${API}/api/albums`).then(r => r.json());
-    if (r.error) {
-      document.getElementById('albumList').innerHTML = `<div class="empty" style="color:var(--error)">${r.error}</div>`;
-      appendLog(t('albumsError', r.error), 'error');
-      return;
-    }
+    if (r.error) throw new Error(r.error);
     albums = r.albums || [];
+    const available = new Set(albums.map(a => a.albumId));
+    for (const id of selectedAlbumIds) if (!available.has(id)) selectedAlbumIds.delete(id);
+    albumsLoaded = true;
+    document.getElementById('albumFilter').disabled = false;
     renderAlbums();
     appendLog(t('albumsLoaded', albums.length), 'success');
   } catch (err) {
-    document.getElementById('albumList').innerHTML = `<div class="empty" style="color:var(--error)">${t('albumsFailed', err.message)}</div>`;
+    if (!albumsLoaded) document.getElementById('albumList').innerHTML = `<div class="empty" style="color:var(--error)">${escHtml(t('albumsFailed', err.message))}</div>`;
     appendLog(t('albumsFailed', err.message), 'error');
   } finally {
     delete btn.dataset.loading;
@@ -1899,13 +1938,20 @@ async function loadAlbums() {
   }
 }
 
+function visibleAlbums() {
+  const query = document.getElementById('albumFilter').value.trim().toLocaleLowerCase();
+  return albums.filter(a => a.title.toLocaleLowerCase().includes(query));
+}
+
 function renderAlbums() {
   const list = document.getElementById('albumList');
-  if (!albums.length) {
-    list.innerHTML = `<div class="empty">${t('albumsNone')}</div>`;
+  const visible = visibleAlbums();
+  if (!visible.length) {
+    list.innerHTML = `<div class="empty">${t(albums.length ? 'noAlbumMatches' : 'albumsNone')}</div>`;
+    onAlbumChange();
     return;
   }
-  list.innerHTML = albums.map(a => {
+  list.innerHTML = visible.map(a => {
     let countHtml = '';
     if (a.quotaCount > 0) {
       const nonQuota = a.count != null ? a.count - a.quotaCount : null;
@@ -1914,34 +1960,35 @@ function renderAlbums() {
       countHtml = `<span class="album-count">${a.count}</span>`;
     }
     return `
-    <label class="album-item" for="alb-${a.albumId}">
-      <input type="checkbox" class="custom-chk" id="alb-${a.albumId}" value="${a.albumId}" onchange="onAlbumChange()">
-      <span class="album-name" title="${a.title}">${a.title}</span>
+    <label class="album-item" for="alb-${escHtml(a.albumId)}">
+      <input type="checkbox" class="custom-chk" id="alb-${escHtml(a.albumId)}" value="${escHtml(a.albumId)}" ${selectedAlbumIds.has(a.albumId) ? 'checked' : ''} onchange="setAlbumSelected(this.value, this.checked)">
+      <span class="album-name" title="${escHtml(a.title)}">${escHtml(a.title)}</span>
       ${countHtml}
     </label>`;
   }).join('');
   onAlbumChange();
 }
 
-function toggleAlbum(id) {
-  const cb = document.getElementById(`alb-${id}`);
-  if (cb) { cb.checked = !cb.checked; onAlbumChange(); }
+function setAlbumSelected(id, checked) {
+  if (checked) selectedAlbumIds.add(id);
+  else selectedAlbumIds.delete(id);
+  onAlbumChange();
 }
 
 function onAlbumChange() {
   const sel = getSelectedAlbumIds();
   const selCountEl = document.getElementById('selCount');
-  selCountEl.textContent = sel.length > 0 ? t('selectedCount', sel.length) : '';
+  selCountEl.textContent = albumsLoaded ? t('albumCounts', visibleAlbums().length, albums.length, sel.length) : '';
   updateStepStats(manifestStats);
   updateButtonStates();
 }
 
 function getSelectedAlbumIds() {
-  return Array.from(document.querySelectorAll('#albumList input[type=checkbox]:checked')).map(c => c.value);
+  return [...selectedAlbumIds];
 }
 
-function selectAll() { document.querySelectorAll('#albumList input[type=checkbox]').forEach(c => c.checked = true); onAlbumChange(); }
-function selectNone() { document.querySelectorAll('#albumList input[type=checkbox]').forEach(c => c.checked = false); onAlbumChange(); }
+function selectAll() { for (const a of visibleAlbums()) selectedAlbumIds.add(a.albumId); renderAlbums(); }
+function selectNone() { for (const a of visibleAlbums()) selectedAlbumIds.delete(a.albumId); renderAlbums(); }
 
 // ── Operations ────────────────────────────────────────────────────────────────
 
@@ -1960,8 +2007,22 @@ async function runScanFull() {
   const scanAll = document.getElementById('chk-scan-all').checked;
   const ids = getSelectedAlbumIds();
   if (!scanAll && !ids.length) return;
-  const r = await post('/api/scan-full', scanAll ? {} : { albumIds: ids });
+  const r = await post('/api/scan-full', scanAll ? {} : { albumIds: ids, downloadOriginals: document.getElementById('chk-auto-download').checked });
   if (r.error) appendLog(`Error: ${r.error}`, 'error');
+}
+
+async function downloadSelectedAlbums() {
+  const albumIds = getSelectedAlbumIds();
+  if (currentOp || !albumIds.length) return;
+  const r = await post('/api/download-albums', { albumIds });
+  if (r.error) appendLog(`Error: ${r.error}`, 'error');
+}
+
+async function stopAlbumDownload() {
+  const button = document.getElementById('btn-stop-download');
+  button.disabled = true;
+  try { await post('/api/stop'); }
+  catch (err) { button.disabled = false; appendLog(err.message, 'error'); }
 }
 
 function onScanAllChange() {
