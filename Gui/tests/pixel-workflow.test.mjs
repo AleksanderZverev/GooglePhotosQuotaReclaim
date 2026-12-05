@@ -128,6 +128,7 @@ test('Android scanner handles video and special characters without JPEG registra
   assert.match(calls[0].args[3], /\.mp4/);
   assert.doesNotMatch(calls[0].args[3], /image\/jpeg|content insert/);
   assert.equal(calls[0].options.timeout, 600000);
+  assert.equal(calls[0].options.windowsHide, true);
   assert.throws(() => adb.pixelMediaPath('../other.jpg'));
   assert.throws(() => adb.pixelMediaPath('*'));
 });

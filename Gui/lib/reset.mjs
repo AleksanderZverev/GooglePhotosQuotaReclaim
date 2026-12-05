@@ -3,17 +3,17 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { needsRecovery } from './batch.mjs';
 
-export function resetMigration(manifestFile, downloadsDir) {
+export function resetMigration(manifestFile, downloadsDir, { force = false, removeDownloads = false } = {}) {
   if (!fs.existsSync(manifestFile)) return 0;
   const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
   if (!Array.isArray(manifest)) throw new Error('Invalid manifest; reset aborted');
-  if (manifest.some(needsRecovery)) {
+  if (force !== true && manifest.some(needsRecovery)) {
     throw new Error('Reset blocked: verify and restore any already-trashed items first. Your recovery files and manifest were kept.');
   }
 
   const root = path.resolve(downloadsDir, 'automatic');
   const files = new Set();
-  if (fs.lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) {
+  if (removeDownloads === true && fs.lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) {
     for (const item of manifest) {
       if (typeof item.downloadedAs !== 'string' || typeof item.mediaKey !== 'string') continue;
       const file = path.resolve(item.downloadedAs);

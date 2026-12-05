@@ -16,7 +16,7 @@ export const CHROME_PATHS = [
 
 export const WORK_DIR = process.env.WORK_DIR || path.dirname(path.dirname(__dirname));
 export const MANIFEST_FILE = path.join(WORK_DIR, 'manifest.json');
-export const DOWNLOADS_DIR = path.join(WORK_DIR, 'downloads');
+export const DOWNLOADS_DIR = process.env.DOWNLOADS_DIR || path.join(WORK_DIR, 'downloads');
 
 export const ADB_DIR = path.join(WORK_DIR, 'adb');
 export const ADB_EXE = process.platform === 'win32' ? 'adb.exe' : 'adb';

@@ -97,7 +97,7 @@ Pass `{ "albumIds": ["..."] }` or `{ "scanAll": true }` to download missing orig
 
 ## POST /api/reset-manifest
 
-Clear the manifest and delete its tracked automatic downloads. Returns `{ "ok": true, "removed": number }`, or HTTP 409 with an error if already-trashed items still need verification or restoration. Manually added files remain in place.
+Clear the manifest. The optional JSON booleans `force` and `removeDownloads` both default to `false`. `force: true` bypasses the unfinished-recovery check; `removeDownloads: true` deletes tracked automatic downloads, preserving manually added files. Returns `{ "ok": true, "removed": number }`, or HTTP 409 if an operation is running, recovery is blocked, or reset cannot complete.
 
 ---
 

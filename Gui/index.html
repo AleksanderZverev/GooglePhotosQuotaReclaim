@@ -76,6 +76,8 @@ input[type=checkbox].custom-chk:checked::after { content: ''; position: absolute
 .step-extra { display: flex; align-items: center; gap: 6px; margin-top: 5px; font-size: 11px; color: var(--muted); cursor: pointer; user-select: none; }
 .step-extra input.custom-chk { margin-top: 0; }
 .step-extra:hover { color: var(--text); }
+.step-number-input { width: 48px; margin-left: 6px; padding: 2px 4px; background: var(--surface2); border: 1px solid var(--border); border-radius: 4px; color: inherit; font-size: 12px; }
+#max-items, #max-gb { width: 85px; }
 
 /* Pipeline */
 .section-title { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin-bottom: 10px; }
@@ -307,10 +309,10 @@ button.small { padding: 4px 12px; font-size: 12px; }
               <span id="chk-auto-download-label">Download originals after scanning</span>
             </label>
             <label class="step-extra"><span id="max-items-label">Maximum items</span>
-              <input id="max-items" type="number" min="1" step="1" style="width:85px">
+              <input class="step-number-input" id="max-items" type="number" min="1" step="1">
             </label>
             <label class="step-extra"><span id="max-gb-label">Maximum size (GB)</span>
-              <input id="max-gb" type="number" min="0.000000001" step="any" style="width:85px">
+              <input class="step-number-input" id="max-gb" type="number" min="0.000000001" step="any">
             </label>
             <div class="step-desc" id="batch-summary" hidden></div>
           </div>
@@ -348,7 +350,7 @@ button.small { padding: 4px 12px; font-size: 12px; }
             </label>
             <label class="step-extra">
               <span id="lbl-concurrency">Parallel streams:</span>
-              <input type="number" id="inp-concurrency" min="1" max="10" value="3" style="width:48px;margin-left:6px;padding:2px 4px;background:var(--surface2);border:1px solid var(--border);border-radius:4px;color:inherit;font-size:12px">
+              <input class="step-number-input" type="number" id="inp-concurrency" min="1" max="10" value="3">
             </label>
           </div>
           <div style="display:flex;flex-direction:column;gap:6px;align-items:flex-end;flex-shrink:0">
@@ -664,7 +666,9 @@ When you click Load, the app asks Chrome to fetch your album list using the same
     profileDeleted: (p) => `Profile deleted: ${p}`,
     profileDeleteFailed: (e) => `Delete failed: ${e}`,
     manifestReset: 'Manifest reset.',
-    confirmReset: 'Reset this migration and delete its tracked automatic downloads? Manually added files will be kept. Reset is blocked while trashed items still need verification or restoration.',
+    resetIntro: 'Clear the migration manifest and reset the workflow.',
+    resetForce: 'Force reset (discard unfinished recovery and album restoration records)',
+    resetDownloads: 'Remove tracked automatic downloads (keep manually added files)',
     confirmDeleteProfile: (label, dir) => `Delete Chrome profile${label}?\n${dir}\n\nMake sure Chrome is closed.`,
     gotIt: 'Got it',
     lblConcurrency: 'Parallel streams:',
@@ -857,7 +861,9 @@ ADB нужен только для шагов <b>Удалить + залить</
     profileDeleted: (p) => `Профиль удалён: ${p}`,
     profileDeleteFailed: (e) => `Ошибка удаления: ${e}`,
     manifestReset: 'Манифест сброшен.',
-    confirmReset: 'Сбросить миграцию и удалить файлы, автоматически скачанные в этой задаче? Файлы, добавленные вручную, сохранятся. Сброс недоступен до проверки и восстановления удалённых элементов.',
+    resetIntro: 'Очистить манифест миграции и сбросить этапы.',
+    resetForce: 'Принудительный сброс (удалить данные незавершённого восстановления файлов и альбомов)',
+    resetDownloads: 'Удалить учтённые автоматические загрузки (сохранить добавленные вручную файлы)',
     confirmDeleteProfile: (label, dir) => `Удалить профиль Chrome${label}?\n${dir}\n\nУбедись, что Chrome закрыт.`,
     gotIt: 'Понял',
     lblConcurrency: 'Параллельных потоков:',
@@ -1050,7 +1056,9 @@ Pixel 上的 Google 相簿接著會備份這些檔案——而 Pixel 1 有永久
     profileDeleted: (p) => `已刪除設定檔：${p}`,
     profileDeleteFailed: (e) => `刪除失敗：${e}`,
     manifestReset: '清單已重設。',
-    confirmReset: '要重設遷移並刪除這次記錄的自動下載檔案嗎？手動加入的檔案會保留。移至垃圾桶的項目必須完成驗證與還原後才能重設。',
+    resetIntro: '清除遷移清單並重設流程。',
+    resetForce: '強制重設（捨棄尚未完成的檔案與相簿還原記錄）',
+    resetDownloads: '移除已記錄的自動下載檔案（保留手動加入的檔案）',
     confirmDeleteProfile: (label, dir) => `要刪除 Chrome 設定檔${label}嗎？\n${dir}\n\n請先關閉 Chrome。`,
     gotIt: '知道了',
     lblConcurrency: '平行串流數：',
@@ -1243,7 +1251,9 @@ Pixel 上的 Google 相册接着会备份这些文件——而 Pixel 1 有永久
     profileDeleted: (p) => `已删除配置文件：${p}`,
     profileDeleteFailed: (e) => `删除失败：${e}`,
     manifestReset: '清单已重置。',
-    confirmReset: '要重置迁移并删除本次记录的自动下载文件吗？手动添加的文件会保留。移入回收站的项目必须完成验证和恢复后才能重置。',
+    resetIntro: '清除迁移清单并重置流程。',
+    resetForce: '强制重置（丢弃尚未完成的文件和相册恢复记录）',
+    resetDownloads: '移除已记录的自动下载文件（保留手动添加的文件）',
     confirmDeleteProfile: (label, dir) => `要删除 Chrome 配置文件${label}吗？\n${dir}\n\n请先关闭 Chrome。`,
     gotIt: '知道了',
     lblConcurrency: '并行流数：',
@@ -1436,7 +1446,9 @@ ADB が必要なのは <b>ゴミ箱へ移動して再アップロード</b> と 
     profileDeleted: (p) => `プロファイルを削除しました：${p}`,
     profileDeleteFailed: (e) => `削除に失敗：${e}`,
     manifestReset: 'マニフェストをリセットしました。',
-    confirmReset: '移行をリセットして、記録された自動ダウンロードを削除しますか？手動で追加したファイルは保持されます。ゴミ箱に移動した項目の検証と復元が完了するまでリセットできません。',
+    resetIntro: '移行マニフェストを消去し、手順をリセットします。',
+    resetForce: '強制リセット（未完了のファイルとアルバムの復元記録を破棄）',
+    resetDownloads: '記録された自動ダウンロードを削除（手動で追加したファイルは保持）',
     confirmDeleteProfile: (label, dir) => `Chrome プロファイル${label}を削除しますか？\n${dir}\n\nChrome を閉じてから実行してください。`,
     gotIt: '了解',
     lblConcurrency: '並列ストリーム：',
@@ -1882,6 +1894,7 @@ function updateButtonStates() {
 
   setBtn('btn-scan-full', scanAll || sel.length > 0);
   setBtn('btn-view-scanned', (s.quota ?? 0) > 0);
+  setBtn('btn-reset', true);
   setBtn('btn-match', !s.batch && (s.quota ?? 0) > 0);
   setBtn('btn-download-missing', (scanAll || sel.length > 0) && ((s.quota ?? 0) > 0 || !!s.batch) && !(s.batch && (s.trashed || s.pendingPush)));
   setBtn('chk-auto-download', scanAll || sel.length > 0);
@@ -2110,10 +2123,33 @@ async function matchAlbums() {
   if (r.error) appendLog(`Error: ${r.error}`, 'error');
 }
 
-async function resetManifest() {
-  if (!confirm(t('confirmReset'))) return;
-  const result = await post('/api/reset-manifest');
-  if (!result.ok) { appendLog(result.error, 'error'); return; }
+function resetManifest({ force = false, removeDownloads = false, error = '' } = {}) {
+  if (currentOp) return;
+  showModal({
+    title: t('reset'),
+    body: `<p>${escHtml(t('resetIntro'))}</p>
+      <label class="step-extra"><input id="reset-force" type="checkbox" ${force ? 'checked' : ''}> ${escHtml(t('resetForce'))}</label>
+      <label class="step-extra"><input id="reset-downloads" type="checkbox" ${removeDownloads ? 'checked' : ''}> ${escHtml(t('resetDownloads'))}</label>
+      ${error ? `<p role="alert" style="color:var(--error)">${escHtml(error)}</p>` : ''}`,
+    buttons: [
+      { text: t('modalTrashCancel') },
+      { text: t('reset'), cls: 'danger', action: () => submitReset({
+        force: document.getElementById('reset-force').checked,
+        removeDownloads: document.getElementById('reset-downloads').checked,
+      }) },
+    ],
+  });
+}
+
+async function submitReset(options) {
+  try {
+    const result = await post('/api/reset-manifest', options);
+    if (!result.ok) throw new Error(result.error);
+  } catch (err) {
+    appendLog(err.message, 'error');
+    resetManifest({ ...options, error: err.message });
+    return;
+  }
   updateStats({});
   for (let n = 2; n <= 7; n++) {
     const el = document.getElementById(`snum-${n}`);

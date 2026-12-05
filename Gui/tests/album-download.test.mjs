@@ -88,17 +88,37 @@ test('reset preserves recovery files until verification and restoration, then re
   const manifest = path.join(dir, 'manifest.json');
   const save = () => fs.writeFile(manifest, JSON.stringify([source, { mediaKey: 'manual', downloadedAs: manual }]));
   await save();
-  assert.throws(() => resetMigration(manifest, dir), /Reset blocked/);
+  assert.throws(() => resetMigration(manifest, dir, { removeDownloads: true }), /Reset blocked/);
   source.verified = true;
   await save();
   assert.throws(() => resetMigration(manifest, dir), /Reset blocked/);
   assert.equal(await fs.readFile(source.downloadedAs, 'utf8'), 'media');
   source.albumsRestored = true;
   await save();
-  assert.equal(resetMigration(manifest, dir), 1);
+  assert.equal(resetMigration(manifest, dir, { removeDownloads: true }), 1);
   assert.equal(await fs.readFile(manual, 'utf8'), 'keep');
   await assert.rejects(fs.stat(manifest), { code: 'ENOENT' });
   await assert.rejects(fs.stat(source.downloadedAs), { code: 'ENOENT' });
+});
+
+test('force reset of unfinished migration deletes automatic files only when cleanup is selected', async t => {
+  const dir = await tempDir(t);
+  const source = { mediaKey: 'unfinished', filename: 'clip.mp4', trashedAt: 'now' };
+  source.downloadedAs = await downloadOriginal(mockCdp(), { path: '/' }, source, dir,
+    async () => new Response('media', { headers: { 'content-type': 'video/mp4' } }));
+  const manual = path.join(path.dirname(source.downloadedAs), 'manual.jpg');
+  await fs.writeFile(manual, 'keep');
+  const manifest = path.join(dir, 'manifest.json');
+  const save = () => fs.writeFile(manifest, JSON.stringify([source, { mediaKey: 'manual', downloadedAs: manual }]));
+  await save();
+  assert.equal(resetMigration(manifest, dir, { force: true }), 0);
+  await assert.rejects(fs.stat(manifest), { code: 'ENOENT' });
+  assert.equal(await fs.readFile(source.downloadedAs, 'utf8'), 'media');
+
+  await save();
+  assert.equal(resetMigration(manifest, dir, { force: true, removeDownloads: true }), 1);
+  await assert.rejects(fs.stat(source.downloadedAs), { code: 'ENOENT' });
+  assert.equal(await fs.readFile(manual, 'utf8'), 'keep');
 });
 
 test('album download skips quota-free, out-of-scope and completed entries and retries failures', async () => {

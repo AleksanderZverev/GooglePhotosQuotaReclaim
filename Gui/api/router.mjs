@@ -200,7 +200,10 @@ export async function handle(req, res) {
 
   if (pathname === '/api/reset-manifest') {
     try {
-      const removed = resetMigration(MANIFEST_FILE, DOWNLOADS_DIR);
+      const removed = resetMigration(MANIFEST_FILE, DOWNLOADS_DIR, {
+        force: body?.force === true,
+        removeDownloads: body?.removeDownloads === true,
+      });
       broadcast('stats', manifestStats([]));
       log(`Manifest reset; removed ${removed} automatic download(s).`, 'warn');
       return json(res, { ok: true, removed });

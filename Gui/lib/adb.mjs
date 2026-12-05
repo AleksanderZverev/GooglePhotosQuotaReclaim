@@ -20,7 +20,7 @@ export function adb(cmd) {
   if (!fs.existsSync(ADB_PATH)) {
     throw new Error(`ADB binary not found at ${ADB_PATH}. Download Platform Tools from ${ADB_DOWNLOAD_URL} and place ${ADB_EXE} in the adb/ folder.`);
   }
-  return execSync(`"${ADB_PATH}" -P ${ADB_SERVER_PORT} ${cmd}`, { encoding: 'utf8', timeout: 30000, env: adbEnv }).trim();
+  return execSync(`"${ADB_PATH}" -P ${ADB_SERVER_PORT} ${cmd}`, { encoding: 'utf8', timeout: 30000, windowsHide: true, env: adbEnv }).trim();
 }
 
 function runAdbAsync(cmd) {
@@ -34,7 +34,7 @@ function runAdbAsync(cmd) {
         reject(err);
       } else resolve(stdout.trim());
     };
-    const options = { encoding: 'utf8', timeout: 600000, env: adbEnv };
+    const options = { encoding: 'utf8', timeout: 600000, windowsHide: true, env: adbEnv };
     if (Array.isArray(cmd)) execFile(ADB_PATH, ['-P', String(ADB_SERVER_PORT), ...cmd], options, callback);
     else exec(`"${ADB_PATH}" -P ${ADB_SERVER_PORT} ${cmd}`, options, callback);
   });
