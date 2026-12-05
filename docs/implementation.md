@@ -62,7 +62,7 @@ Authentication uses XSRF tokens and session ID from `window.WIZ_global_data`, in
 | `EWgK9e` | Batch quota check (5000/call) | `[[[mappedKeys], [fieldMask]]]` |
 | `pLFTfd` | Download URL (signed, short-lived) | `[["mediaKey"], [1]]` |
 | `XwAOJf` | Move to trash / permanent delete | `[null, 1, ["dedupKey"], 3]` / `[null, 2, ["dedupKey"], 2]` |
-| `F2A0H` | List all albums (100/page) | `[pageToken, null, 100]` |
+| `Z5xsfc` | List all albums (follow every continuation token) | `[pageToken, null, null, null, 1, null, null, 100, [2], 5]` |
 | `E1Cajb` | Add items to album | `[[mediaKey, ...], albumId]` |
 
 ---

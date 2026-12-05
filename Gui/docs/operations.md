@@ -48,9 +48,9 @@ This is only needed for items added by an older version of the scan script, or f
 **Purpose:** Record which albums each manifest item belongs to, before the destructive trash step.
 
 **Steps:**
-1. `listAllAlbums()` via `F2A0H` RPC
-2. For each album: `enumerateAll()` with `albumId` via `lcxiM`
-3. Cross-reference returned mediaKeys against manifest
+1. `listAllAlbums()` traverses every `Z5xsfc` page, including albums beyond the HTML bootstrap's first page
+2. For each album: `enumerateAll()` with `albumId` via `snAcKc`
+3. The scan cross-references returned dedup keys against the manifest
 4. Writes `item.albums = [{ albumId, albumTitle }]` per item
 
 **Must run before `opTrashReupload`** — after deletion the original album membership is gone from Google's side.

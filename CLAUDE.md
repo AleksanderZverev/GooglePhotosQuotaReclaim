@@ -51,7 +51,7 @@ Gui/
 | `snAcKc` | Перечислить альбом: `[albumId, pageToken, null, null]` |
 | `E1Cajb` | Добавить в альбом: `[[mediaKeys], albumId]`, source-path=/album/{id} |
 | `w7TP3c` | Архивировать фото |
-| `F2A0H` / ds:5 HTML | Список всех альбомов (через fetch страницы /albums) |
+| `Z5xsfc` | Все страницы альбомов: `[pageToken,null,null,null,1,null,null,100,[2],5]`; ответ `[0]` = альбомы, `[1]` = следующий токен |
 
 ## Схема manifest.json
 

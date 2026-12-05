@@ -147,15 +147,30 @@ Calls `EWgK9e` in chunks of 5000.
 ## listAllAlbums(cdp, tokens)
 
 ```js
-async function listAllAlbums(cdp, tokens) → { albumId, title, count? }[]
+async function listAllAlbums(cdp, tokens) → { albumId, title, count, isShared? }[]
 ```
 
-Paginates `F2A0H` (100 albums/page).
+Paginates `Z5xsfc` with `[pageToken, null, null, null, 1, null, null, 100, [2], 5]`
+and the account-scoped `/albums` source path. Response `[0]` contains entries;
+`[1]` is the continuation token. Continue until the token is absent, even when a
+page has fewer than 100 entries or is empty. The `/albums` HTML bootstrap contains
+only the first page and must not be used as the complete album inventory.
+An empty payload (`[]`) also terminates traversal.
 
-**Album entry structure** (from F2A0H response):
+**Album entry structure:**
 - `[0]` = albumId
-- `[2]` or `[3]` = title (tries both; title field position varies)
-- `[8]` = item count (not always present)
+- The entry's object keyed by `72930366` contains album metadata:
+  - `[0]` = album type (`1` personal, `4` shared/collaborative)
+  - `[1]` = title
+  - `[3]` = item count (returns `null` when unavailable)
+
+Results are deduplicated by album ID and cached only after all pages succeed.
+Malformed pages and repeated continuation tokens fail discovery instead of caching
+a partial list. `clearAlbumsCache()` clears the inventory and album-content caches.
+The picker and scan membership snapshot use this same complete inventory; otherwise
+photos in later-page albums would have no saved destination for restoration.
+
+Regression coverage: `node --test Gui/tests/album-discovery.test.mjs` (synthetic data only).
 
 ---
 
@@ -165,7 +180,7 @@ Paginates `F2A0H` (100 albums/page).
 |--------|--------|--------------|---------|
 | `lcxiM` | Library/album enum | `[pageToken, albumId\|null, 500, null, mode, 1]` | Items + next page token |
 | `EWgK9e` | Batch quota info | `[[[keys.map(k=>[k])], [opts]]]` | `[0][1]` = quota item array |
-| `F2A0H` | List albums | `[pageToken, null, 100]` | `[0]` = album array |
+| `Z5xsfc` | List albums | `[pageToken, null, null, null, 1, null, null, 100, [2], 5]` | `[0]` = albums, `[1]` = next token |
 | `XwAOJf` | Trash item | `[null, 1, [dedupKey], 3]` | `status + hasError` |
 | `zy2MWb` | Add to album | `[albumId, [[mediaKey], ...]]` | (checked for error) |
 

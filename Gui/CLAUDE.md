@@ -79,6 +79,7 @@ restore    →  + albumsRestored=true
 ## Кеш альбомов (lib/rpc.mjs)
 
 - `listAllAlbums` кешируется в `_albumListCache` — повторные вызовы не делают HTTP-запрос
+- Список альбомов загружается через все страницы `Z5xsfc`, не из HTML `/albums` (там только первая страница). Кеш заполняется только после полного успешного обхода; повторный токен или некорректная страница — ошибка.
 - `enumerateAlbumCached(cdp, tokens, albumId)` — кешированный `enumerateAll` для альбома, результаты в `_albumContentCache`
 - `clearAlbumsCache()` — очищает оба кеша
   - вызывается в `handleSseConnection` (= при обновлении страницы)
