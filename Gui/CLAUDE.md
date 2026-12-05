@@ -11,6 +11,10 @@ cd Gui && node server.mjs
 
 ## Критические ограничения
 
+- Pixel 4 XL: use **Storage Saver** on the phone (Pixel 1 uses Original quality). Verification accepts either quality when quota is explicitly free. See the root README for the pilot workflow.
+- Transfers request Android media scanning for both photos and videos; `reuploadComplete` means transferred, not cloud backup complete.
+- Album retries track `albums[].restored`; cleanup only deletes verified manifest-tracked `pushedAs` files and records `pixelCleanedAt`.
+
 - **Деструктивный шаг необратим.** `opTrashReupload` удаляет фото из облака до того как Pixel сделает бэкап. Перед запуском: все файлы должны быть в `downloads/`, у всех должен быть `dedupKey`.
 - **Одна операция одновременно.** `currentOp` — модульная переменная. Все POST `/api/*` возвращают `409` если занято. Не добавляй параллельный запуск.
 - **RPC идут через браузер, не напрямую.** `callRpc` инжектирует `fetch` в страницу через CDP (`Runtime.evaluate`), чтобы сессионные куки Google подцепились автоматически. Не переводи RPC-вызовы на прямой Node.js `fetch`.

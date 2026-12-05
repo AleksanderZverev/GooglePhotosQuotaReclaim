@@ -558,7 +558,7 @@ const LANGS = {
     btnRestore: 'Restore',
 
     step7Name: 'Cleanup Pixel',
-    step7Desc: 'Remove pushed files from /sdcard/DCIM/Camera/',
+    step7Desc: 'Remove only verified migration files from /sdcard/DCIM/Camera/',
     step7Pending: 'Trash + reupload first',
     step7Ready: (n) => `${n} files on Pixel to clean`,
     btnCleanup: 'Cleanup',
@@ -594,7 +594,7 @@ const LANGS = {
       <b>2.</b> Tap <b>"Sign in"</b><br>
       <b>3.</b> Sign in with your <b>Google account</b><br><br>
       <div style="padding:8px 10px;background:rgba(251,191,36,.1);border:1px solid rgba(251,191,36,.3);border-radius:6px;font-size:12px;color:var(--warn)">⚠️ If an account is already selected — Google may immediately ask about enabling sync. Switch to the same account that was chosen in the previous step and agree to sync.</div><br>
-      Google Photos will see the new files and upload them to the cloud for free.<br><br>
+      Confirm <b>Storage Saver on Pixel 4 XL</b> (Original quality on Pixel 1) before enabling backup.<br><br>
       Wait 1–4 hours, then click <b>Verify</b> (step 5).`,
     modalAfterTrashClose: 'Got it, close',
 
@@ -612,10 +612,10 @@ All library operations (Scan, Enrich, Trash, Verify) require an active CDP conne
     adbNotFound: `ADB binary not found in adb/ folder. Download Platform Tools from https://developer.android.com/tools/releases/platform-tools and place adb.exe in the adb/ folder.`,
 
     popupAdbTitle: 'ADB — Android Debug Bridge',
-    popupAdbBody: `<b>ADB</b> is a tool for communicating with Android devices over USB. This app uses it to push photos to your Pixel 1's camera folder.<br><br>
-Google Photos on the Pixel then backs them up — and Pixel 1 has a permanent exemption that makes all uploads cost <b>zero quota</b>.<br><br>
+    popupAdbBody: `<b>ADB</b> is a tool for communicating with Android devices over USB. This app uses it to push photos and videos to your Pixel's camera folder.<br><br>
+Google Photos on Pixel 1 offers quota-free Original quality backup; Pixel 3a–5, including Pixel 4 XL, require <b>Storage Saver</b> for quota-free backup.<br><br>
 <b>Setup:</b> Download <a href="https://developer.android.com/tools/releases/platform-tools" target="_blank" style="color:var(--accent)">Platform Tools</a> and place <code>adb.exe</code> in the <code>adb/</code> folder next to this project.<br><br>
-<b>Green badge:</b> Pixel 1 is connected via USB, USB debugging is authorized in Developer Options, and ADB can see the device.<br><br>
+<b>Green badge:</b> A device is connected via USB, USB debugging is authorized, and ADB can see it. Connect only the intended Pixel.<br><br>
 ADB is only needed for the <b>Trash + Reupload</b> and <b>Cleanup Pixel</b> steps.`,
 
     popupChromeTitle: 'Why launch Chrome?',

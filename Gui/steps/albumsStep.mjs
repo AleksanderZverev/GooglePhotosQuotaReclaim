@@ -76,7 +76,7 @@ function groupItemsByAlbum(items) {
   const albumGroups = new Map();
   for (const item of items) {
     for (const a of item.albums) {
-      if (a.isOtherOwner) continue; // photo belongs to another user in this album — skip restore
+      if (a.isOtherOwner || a.restored) continue; // skip foreign photos and completed memberships
       if (!albumGroups.has(a.albumId)) albumGroups.set(a.albumId, { title: a.albumTitle, items: [] });
       albumGroups.get(a.albumId).items.push(item);
     }
@@ -107,7 +107,11 @@ export async function restoreAlbumsStep() {
           if (total > RESTORE_BATCH) log(`  "${title}": ${done}/${total}`);
         });
         totalRestored += grpItems.length;
-        for (const item of grpItems) { item.albumsRestored = true; item.albumsRestoredAt = new Date().toISOString(); }
+        for (const item of grpItems) {
+          item.albums.find(a => a.albumId === albumId).restored = true;
+          item.albumsRestored = item.albums.every(a => a.isOtherOwner || a.restored);
+          if (item.albumsRestored) item.albumsRestoredAt = new Date().toISOString();
+        }
         writeManifest(manifest);
         log(`  Progress: ${totalRestored}/${albumItems.length} total restored`);
       }

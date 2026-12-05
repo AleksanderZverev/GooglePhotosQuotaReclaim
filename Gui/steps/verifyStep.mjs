@@ -16,14 +16,19 @@ function buildFilenameToItemMap(items) {
 
 function applyQuotaInfo(item, qi, newMediaKey) {
   if (item.verified === true) return null;
-  if (qi?.[30]?.[0] !== 1 && qi?.[14] === 2) {
+  const quota = qi?.[30];
+  // fDcn4b uses 1 for charged media and 2 for quota-free media; also accept explicit zero.
+  // An absent/null flag is unknown, not evidence that an upload is free.
+  const quotaKnown = Array.isArray(quota) && [0, 1, 2].includes(quota[0]);
+  if (quotaKnown && quota[0] !== 1) {
     item.verified = true;
     item.newMediaKey = newMediaKey ?? qi?.[0];
     item.verifiedAt = new Date().toISOString();
+    delete item.verifyNote;
     return item.mediaKey;
   }
   item.verified = false;
-  item.verifyNote = qi?.[30]?.[0] === 1 ? 'Still takes space' : 'Not original quality';
+  item.verifyNote = quotaKnown ? 'Still takes space' : 'Quota status unavailable; retry verification';
   return null;
 }
 

@@ -2,7 +2,7 @@
 
 [🇷🇺 Читать на русском](README.ru.md)
 
-Reclaim Google Photos storage quota. Finds quota-consuming photos, downloads them, deletes from the cloud, and re-uploads via a **Pixel 1**'s grandfathered unlimited original-quality backup — so they cost zero quota.
+Reclaim Google Photos storage quota. Finds quota-consuming photos and videos, matches downloaded originals, trashes the cloud copies, and transfers the files over ADB for re-upload. Supports **Pixel 1 at Original quality** and **Pixel 3a–5 (including Pixel 4 XL) at Storage Saver** for quota-free backups.
 
 ## Features
 
@@ -25,7 +25,7 @@ Reclaim Google Photos storage quota. Finds quota-consuming photos, downloads the
 
 - **Google Chrome** — must be installed (the app launches and controls it automatically)
 - **Node.js 18+** — download from [nodejs.org](https://nodejs.org/) (LTS version recommended)
-- **Pixel 1** with USB debugging enabled and Google Photos set to Original Quality backup
+- **Pixel 1** with Original quality backup, or **Pixel 3a–5 (including Pixel 4 XL)** with **Storage Saver** backup; USB debugging must be enabled
 - Windows 10/11 (macOS and Linux are supported but require a manual ADB setup — see below)
 
 ## Get Started
@@ -33,7 +33,7 @@ Reclaim Google Photos storage quota. Finds quota-consuming photos, downloads the
 1. **Download** the latest release archive and extract it to any folder <!-- add release link here -->
 2. **Launch the app** — run `Google Photos Quota Reclaim.bat`; the app will open in a separate window automatically
 3. **Open Chrome** — click **Launch Chrome** in the top bar, then sign into Google Photos in the browser window that opens
-4. **Connect your Pixel 1** via USB cable — the ADB indicator in the top bar will turn green when the device is detected
+4. **Connect your Pixel** via USB cable — the ADB indicator in the top bar will turn green when the device is detected. Connect only one ADB device.
 5. **Click Load** in the sidebar, select the albums you want to process, and follow the on-screen steps
 
 ## ADB Setup
@@ -49,12 +49,35 @@ Download [Android Platform Tools](https://developer.android.com/tools/releases/p
 ## How it works
 
 1. **Scan & Prepare** — select albums in the sidebar (or enable *Scan all library*) to find all photos that consume quota; the app also detects which ones are archived and saves album memberships
-2. **Match Downloads** — the app downloads originals to the `downloads/` folder; click Match to link the files to the manifest
+2. **Match Downloads** — download originals yourself into the `downloads/` folder; click Match to link the files to the manifest
 3. **Trash + Reupload** — deletes photos from Google Photos cloud and pushes them to the Pixel via USB *(irreversible step)*
-4. **Wait 1–4 h** — Google Photos on the Pixel backs up the files to the cloud at Original Quality, free of charge
-5. **Verify** — confirms that quota was freed for each photo; use the View button to see which ones are still pending
+4. **Wait for backup** — Google Photos on the Pixel backs up the files at the quality configured on the phone: Original quality for Pixel 1, **Storage Saver for Pixel 4 XL**
+5. **Verify** — confirms that each matched replacement is quota-free, at either Original quality or Storage Saver; use the View button to see which ones are still pending
 6. **Restore Albums & Archives** — puts photos back into their original albums and re-archives photos that were archived before
-7. **Cleanup Pixel** — removes the pushed files from the device's camera roll
+7. **Cleanup Pixel** — removes only manifest-tracked, verified migration files from the device's camera roll; other camera files are retained
+
+## First trial on Pixel 4 XL (Storage Saver)
+
+1. Choose a small group of recent photos and videos with camera-recorded dates and GPS. Use distinct filenames (including distinct names without extensions), and keep an independent copy of the originals. Record their displayed dates, locations, and albums for comparison.
+2. On the Pixel, select the same Google account as in Chrome and set **Google Photos → Settings → Backup → Photos & videos quality → Storage Saver**. The browser's quality setting does not configure the phone. See [Google's Pixel backup policy](https://support.google.com/photos/answer/6220791?hl=en&co=GENIE.Platform%3DAndroid).
+3. Start the GUI with `node server.mjs` from `Gui/`, or use the launcher. Launch Chrome from the GUI, sign in, and connect the Pixel with USB debugging authorized.
+4. Scan the selected album(s). Download the trial originals from Google Photos, extract them directly into the project's `downloads/` folder, and run Match. Keep only the trial files in that folder and check the matched list before proceeding. The GUI does not download the originals automatically.
+5. Follow the Trash & Push prompt to temporarily select **Use Photos without an account** on the Pixel. Leave **Permanently delete from trash** unchecked for this first trial. The operation moves cloud originals to trash before transferring files; it is not an upload-first workflow.
+6. After transfer, sign back into the same account on the Pixel, confirm **Storage Saver**, and enable backup. Check that both photos and videos appear on the device and wait until Google Photos reports backup complete. A successful push only means transfer and media-scan request succeeded, not that cloud backup finished.
+7. Run Verify, then Restore Albums & Archives. Compare each replacement's date/time, location, and album memberships against the originals. Verification checks quota, **not metadata fidelity**. If re-upload is suppressed or files are auto-trashed, stop and inspect the pilot before permanently deleting anything.
+8. Run Cleanup only after those checks pass. Keep the local originals and manifest until satisfied with the results. Files pushed through the standalone folder tool are not manifest-tracked and are not automatically cleaned up.
+
+Storage Saver can recompress photos, resize photos above 16 MP, and reduce videos above 1080p to 1080p. This trial assumes dates/GPS are embedded in the originals. Google Photos-only manual edits and estimated locations are not restored by this workflow. For Takeout sidecar preparation, evaluate [GooglePhotosTakeoutHelper Neo](https://github.com/Xentraxx/GooglePhotosTakeoutHelper_Neo) with ExifTool separately.
+
+## Development checks
+
+Run the focused offline regression checks from the repository root with:
+
+```sh
+node --experimental-vm-modules --test Gui/tests/pixel-workflow.test.mjs
+```
+
+These mock Google Photos and ADB; they do not access your account or phone. An actual small-device trial is still needed to check backup and metadata behavior.
 
 ## Implementation details
 

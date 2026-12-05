@@ -3,7 +3,7 @@ import path from 'path';
 import { connectCdp } from '../lib/cdp.mjs';
 import { getTokens, enumerateAll, listAllAlbums } from '../lib/rpc.mjs';
 import { readManifest, writeManifest } from '../lib/manifest.mjs';
-import { adb, adbAsync, checkAdb, safeName } from '../lib/adb.mjs';
+import { adb, adbAsync, checkAdb, safeName, pixelMediaPath, scanPixelMedia } from '../lib/adb.mjs';
 import { log, opStart, opEnd, isStopRequested } from '../lib/sse.mjs';
 
 async function saveAlbumMembershipsForItems(cdp, tokens, manifest, itemsNeedingAlbums) {
@@ -161,20 +161,18 @@ export function stripExifThumbnail(buf) {
 async function pushPhotoToPixel(item) {
   const rawName = path.basename(item.downloadedAs);
   const pushName = safeName(rawName);
-  const remote = `/sdcard/DCIM/Camera/${pushName}`;
+  const remote = pixelMediaPath(pushName);
   let fileBuf = fs.readFileSync(item.downloadedAs);
   const fixedBuf = stripExifThumbnail(fileBuf);
   const tmpPath = fixedBuf !== fileBuf ? item.downloadedAs + '.tmp' : null;
   if (tmpPath) fs.writeFileSync(tmpPath, fixedBuf);
   try {
-    await adbAsync(`push "${tmpPath ?? item.downloadedAs}" "${remote}"`);
+    await adbAsync(['push', tmpPath ?? item.downloadedAs, remote]);
   } finally {
     if (tmpPath) fs.unlinkSync(tmpPath);
   }
   item.pushedAs = pushName;
-  try {
-    await adbAsync(`shell content insert --uri content://media/external/images/media --bind "_data:s:${remote}" --bind "mime_type:s:image/jpeg" --bind "_display_name:s:${pushName}"`);
-  } catch {}
+  await scanPixelMedia(pushName);
 }
 
 export async function trashReuploadStep({ mediaKeys: filterKeys, saveAlbumsFirst = true, emptyTrash = false, concurrency = 3 } = {}) {

@@ -145,7 +145,7 @@ Runs: `opRestoreAlbums`
 
 ## POST /api/cleanup-pixel
 
-Remove pushed files from `/sdcard/DCIM/Camera/*` via ADB.
+Remove individual manifest-tracked, verified migration files from `/sdcard/DCIM/Camera/` via ADB. Records `pixelCleanedAt`; leaves unverified and unrelated files untouched.
 
 **Body:** `{}`
 

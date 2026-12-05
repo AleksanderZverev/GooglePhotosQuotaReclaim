@@ -71,8 +71,8 @@ This is only needed for items added by an older version of the scan script, or f
 2. Processes in batches of 10:
    - Trash via `XwAOJf` RPC (uses `dedupKey`, not `mediaKey`)
    - `adb push` to `/sdcard/DCIM/Camera/<safeName>`
-   - `adb shell content insert` for MediaStore (non-fatal if fails)
-   - Marks `reuploadComplete=true` only if **both** trash and push succeed
+   - Requests Android media scanning using `MEDIA_SCANNER_SCAN_FILE`, allowing Android to detect photo/video type and embedded metadata
+   - Marks `reuploadComplete=true` only if trash, push, and the media-scan command succeed (this does not mean cloud backup is complete)
 3. Saves manifest after each batch
 4. Restarts Google Photos app on Pixel to trigger backup
 
@@ -91,9 +91,9 @@ This is only needed for items added by an older version of the scan script, or f
 **Steps:**
 1. Builds a map of `filename.toLowerCase() → manifest item` for unverified items
 2. Paginates the library with `lcxiM`
-3. For each page, calls `batchQuotaInfo()` (EWgK9e)
+3. Calls `batchQuotaInfo()` (`fDcn4b`) for library candidates, also scanning the archive when needed
 4. Matches by filename (uses `pushedAs` field first, falls back to `filename`)
-5. Success: `lastArr[0]` is falsy (no space) AND `lastArr[2] === 2` (original quality)
+5. Success: `qi[30][0]` is `2` (quota-free) or explicit `0`. `1` means consuming storage; missing, null, or unrecognized flags remain unverified. Both Original quality and Storage Saver are accepted. Flag `2` is also present in the public [Google Photos Toolkit fDcn4b fixture](https://github.com/xob0t/Google-Photos-Toolkit/blob/main/tests/fixtures/parser/fDcn4b.json).
 6. Sets `verified=true`, `newMediaKey`, `verifiedAt` on success
 
 **Why match by filename, not mediaKey?** After trash+reupload, the photo has a new mediaKey assigned by Google. The old mediaKey from the manifest no longer exists.
@@ -108,8 +108,8 @@ This is only needed for items added by an older version of the scan script, or f
 
 **Steps:**
 1. Groups items by `albumId`
-2. For each album: calls `zy2MWb` RPC in batches of 50 `newMediaKey`s
-3. Sets `albumsRestored=true` per item
+2. For each album: calls `E1Cajb` (personal) or `laUYf` (shared) in batches of 50 `newMediaKey`s
+3. Saves `albums[].restored=true` for each successful membership and sets `albumsRestored=true` only once all eligible memberships succeed. Retries skip completed memberships, not partially restored items.
 
 ---
 
@@ -117,7 +117,7 @@ This is only needed for items added by an older version of the scan script, or f
 
 **Purpose:** Remove pushed files from the Pixel's camera roll after backup is confirmed.
 
-Runs `adb shell rm /sdcard/DCIM/Camera/*`. Fails cleanly if ADB is not connected.
+Deletes individual `/sdcard/DCIM/Camera/<pushedAs>` files only for manifest items with `reuploadComplete=true` and `verified=true`. Records `pixelCleanedAt` after each deletion. Invalid names and names also tracked by unverified items are not deleted. Does not clear the camera directory or remove files pushed by the standalone folder tool. Fails cleanly if ADB is not connected.
 
 Run this **after** `opVerify` confirms quota recovery.
 
