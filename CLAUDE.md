@@ -65,6 +65,11 @@ Gui/
   "isOriginalQuality": true,
   "isArchived": false,
   "albums": [{ "albumId": "...", "albumTitle": "..." }],
+  // — опционально при fetchEdits (автоскачивание включено):
+  "captureTime": 1556966096000,   // эффективная дата, UTC ms (fDcn4b [3])
+  "captureOffsetMs": 7200000,     // локальное смещение ms (fDcn4b [4])
+  "latitude": 48.8584,            // fDcn4b [9][0], может отсутствовать
+  "longitude": 2.2945,
   // — после шагов:
   "downloaded": true, "downloadedAs": "C:\\...\\IMG_0001.jpg",
   "pushedAs": "IMG_0001.jpg",   // имя на Pixel (уникальное)
@@ -80,6 +85,14 @@ Gui/
 - Для верификации нужно обойти всю библиотеку и архив через `enumerateAll` (не через ручной цикл с `allowEmpty` — он ломается на пустых ответах посередине). После получения всех `mediaKey` запускается `batchQuotaInfo` чанками, стоп — как только найдены все items.
 - Если items в manifest имеют `isArchived: true` — нужно сканировать и архив (`enumerateAll` с `archive: true`), иначе фото не найдутся. После re-upload с Pixel архивные фото возвращаются в архив.
 - `dedupKey` может измениться после re-upload если EXIF был изменён — матчинг по `dedupKey` ненадёжен, основной способ — по имени файла через `batchQuotaInfo`.
+
+## Ручные правки даты/GPS
+
+- `fDcn4b`: `[3]` — эффективная дата в UTC ms, `[4]` — локальное смещение ms, `[9][0]` — `[latE7, lonE7]` (null, если локации нет). Локальное время = `new Date(qi[3] + qi[4])`.
+- Опция `fetchEdits` в шаге 2 требует автоскачивания. Скан сохраняет поля на новых и существующих элементах и пишет `manifest[0].metadataPlan = { write: true }`.
+- Trash & Push обновляет метаданные через `quotaInfo()` до удаления из облака; Repush использует сохранённые значения.
+- `lib/mediaMetadata.mjs` пишет во временную копию через `exiftool-vendored`: JPEG/PNG/WebP — EXIF (дата с offset, GPS), MP4/MOV — QuickTime (UTC date, ISO 6709). Оригинал `downloadedAs` не изменяется; при ошибке пишется `metadataError`, но push продолжается.
+- Verify проверяет только квоту, а не точность метаданных; проверять на пробной партии.
 
 ## Критические ограничения
 

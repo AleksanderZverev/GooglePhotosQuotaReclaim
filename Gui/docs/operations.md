@@ -69,6 +69,12 @@ Whole-library `filters` narrow the timeline by inclusive capture day (`lcxiM` ti
 
 Reset checks for unfinished trashed entries across the manifest before deleting anything. **Force reset** bypasses this check and discards unfinished recovery and album restoration records. The separate **Remove tracked automatic downloads** option deletes manifest-tracked automatic files while preserving manually added files and unrelated directory contents. Both options are off by default. Reset acts on PC files only. Scan again to build the next batch from the current quota state.
 
+### Manual date/GPS metadata
+
+`fetchEdits` comes from the second Scan & Prepare checkbox and requires `downloadOriginals`. No extra RPC is needed: `fDcn4b` already returns the effective capture time (`[3]`, UTC milliseconds), local offset (`[4]`), and coordinates (`[9][0]` as `[latitude × 1e7, longitude × 1e7]`). When enabled, `scanFullStep` stores `captureTime`, `captureOffsetMs`, `latitude`, and `longitude` on matching new and existing entries, then persists `manifest[0].metadataPlan = { write: true }`. `manifestStats.metadataEdits` exposes the plan to the GUI. Changing the option is blocked while an active batch or unfinished recovery exists.
+
+Trash & Push refreshes each untrashed item through `quotaInfo()` immediately before deleting it, falling back to the stored values if the call fails. `pushPhotoToPixel` writes the date/GPS into a temporary copy with `exiftool-vendored`: JPEG/PNG/WebP use EXIF, MP4/MOV use QuickTime date and ISO 6709 coordinates. The temporary file's mtime is also set to the capture instant as a best-effort fallback for formats Android may not parse. The original `downloadedAs` file is never modified. Repush uses stored values because the cloud item is already in trash. A write failure is logged and stored in `metadataError`, but the file is still pushed; this avoids leaving a cloud-trashed item without a device copy.
+
 ## opTrashReupload({ mediaKeys?, saveAlbumsFirst? })
 
 **Purpose:** The destructive core step. Trashes items from Google Photos and pushes local files to Pixel via ADB.
@@ -81,8 +87,9 @@ Reset checks for unfinished trashed entries across the manifest before deleting 
 **Steps:**
 1. If `saveAlbumsFirst=true` (default): runs inline album save for items missing `albums`
 2. Processes with the configured worker concurrency (ADB commands themselves are serialized):
+   - If `metadataPlan.write` is active, refreshes date/GPS for untrashed items via `fDcn4b` before deleting them
    - Trash via `XwAOJf` RPC (uses `dedupKey`, not `mediaKey`)
-   - `adb push` to `/sdcard/DCIM/Camera/<safeName>`
+   - `adb push` to `/sdcard/DCIM/Camera/<safeName>`; when metadata is planned, the source is a temporary copy with edited date/GPS and any oversized EXIF thumbnail removed
    - Requests Android media scanning using `MEDIA_SCANNER_SCAN_FILE`, allowing Android to detect photo/video type and embedded metadata
    - Marks `reuploadComplete=true` only if trash, push, and the media-scan command succeed (this does not mean cloud backup is complete)
 3. Saves the manifest immediately after cloud trash succeeds and after every transfer result. An ADB/transfer failure stops new items, while already in-flight workers finish. Retrying an item with `trashedAt` skips cloud deletion and any immediate permanent-delete request.
@@ -94,7 +101,7 @@ Reset checks for unfinished trashed entries across the manifest before deleting 
 
 ### opRepush({ concurrency? }) — interrupted-transfer recovery
 
-`POST /api/repush` transfers only items with `trashedAt`, `downloadedAs`, and no `reuploadComplete`. It makes no cloud mutations. Each success/failure is saved; a failure stops taking new items. Successful transfers clear stale `trashError` and `pixelCleanedAt` fields. `manifestStats.pendingPush` counts these pending items so the GUI can expose recovery even when no transfers succeeded. Do not reset the manifest to recover from an ADB error.
+`POST /api/repush` transfers only items with `trashedAt`, `downloadedAs`, and no `reuploadComplete`. It makes no cloud mutations and uses stored date/GPS values when a metadata plan is active. Each success/failure is saved; a failure stops taking new items. Successful transfers clear stale `trashError` and `pixelCleanedAt` fields. `manifestStats.pendingPush` counts these pending items so the GUI can expose recovery even when no transfers succeeded. Do not reset the manifest to recover from an ADB error.
 
 All ADB operations prefer a dedicated local server port (`GPHOTOS_ADB_SERVER_PORT`, default `5038`) and async commands are serialized. When another server already owns the USB device, the client detects it and reuses that port (usually `5037`) instead of reporting no device. Pushes and media-scan broadcasts retry transient transport errors at most twice; arbitrary shell commands are not automatically retried. Status polling returns its last device result while async commands are queued instead of invoking another client during a transfer.
 

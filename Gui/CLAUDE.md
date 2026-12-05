@@ -1,11 +1,11 @@
 # Gui — контекст для Claude
 
-Веб-интерфейс к пайплайну gphotos-storage-recovery. Node.js HTTP-сервер (`server.mjs`) + одностраничный HTML (`index.html`). Зависимости: только `ws` (уже есть в корневом `node_modules`).
+Веб-интерфейс к пайплайну gphotos-storage-recovery. Node.js HTTP-сервер (`server.mjs`) + одностраничный HTML (`index.html`). Зависимости: `ws` и `exiftool-vendored` (в `Gui/node_modules`).
 
 ## Быстрый старт
 
 ```bash
-cd Gui && node server.mjs
+cd Gui && npm install && node server.mjs
 # → http://localhost:8080
 ```
 
@@ -17,6 +17,7 @@ cd Gui && node server.mjs
 - ADB prefers a dedicated port (`GPHOTOS_ADB_SERVER_PORT`, default 5038) but falls back to 5037 when another server already owns the USB device; async commands are queued and polling uses cached status during transfers. Do not add a direct unscoped ADB invocation.
 - Persist `trashedAt` before ADB push. On transfer failure stop taking new items; retries skip cloud deletion. Repush only handles incomplete transfers; `pendingPush` exposes them even when zero uploads succeeded.
 - Bounded downloads persist `batchPlan` and mark members with `downloadBatch`. Use `migrationItems()` for downstream operations. Reset blocks unfinished recovery unless explicitly forced, and deletes tracked automatic downloads only when requested.
+- `fetchEdits` requires automatic downloads and persists `metadataPlan` on the manifest. Metadata writes (`exiftool-vendored`) go to a temporary push copy only; never mutate `downloadedAs`. A write failure must not block pushing an already-trashed item.
 
 - **Деструктивный шаг необратим.** `opTrashReupload` удаляет фото из облака до того как Pixel сделает бэкап. Перед запуском: все файлы должны быть в `downloads/`, у всех должен быть `dedupKey`.
 - **Одна операция одновременно.** `currentOp` — модульная переменная. Все POST `/api/*` возвращают `409` если занято. Не добавляй параллельный запуск.
@@ -42,6 +43,7 @@ CDP-сессия создаётся свежей на каждую операц�
 
 ```
 scan       →  mediaKey, dedupKey?, filename, sizeBytes, consumesQuota
+fetchEdits →  + captureTime, captureOffsetMs, latitude?, longitude?; manifest[0].metadataPlan
 enrich     →  + dedupKey
 match      →  + downloaded=true, downloadedAs        ← альбомный workflow
 save-albums → + albums: [{albumId, albumTitle}]
@@ -49,6 +51,10 @@ trash      →  + trashedAt, pushedAs, reuploadComplete=true
 verify     →  + verified, newMediaKey, verifiedAt
 restore    →  + albumsRestored=true
 ```
+
+## Метаданные (даты/GPS)
+
+`lib/mediaMetadata.mjs`: `editsFromQuotaInfo` (поля `fDcn4b` 3/4/9), `applyQuotaEdits`, `writeMediaMetadata` (ExifTool; изображения — EXIF, видео — QuickTime). `steps/trashReuploadStep.mjs` обновляет метаданные через `quotaInfo()` до удаления и пишет их только во временную копию для ADB. `fetchEdits` требует автоскачивания; план хранится в `manifest[0].metadataPlan`, статистика отдаёт `metadataEdits`.
 
 ## Файлы steps/
 

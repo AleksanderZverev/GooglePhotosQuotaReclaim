@@ -26,6 +26,10 @@ export function scanFilterPlan(manifest) {
   return manifest.find(i => i.scanFilterPlan)?.scanFilterPlan;
 }
 
+export function metadataPlan(manifest) {
+  return manifest.find(i => i.metadataPlan)?.metadataPlan;
+}
+
 export function needsRecovery(item) {
   return Boolean((item.trashedAt || item.reuploadComplete) && (!item.verified ||
     (item.isArchived && !item.archivedRestored) ||

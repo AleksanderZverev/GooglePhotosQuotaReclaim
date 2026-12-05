@@ -91,6 +91,8 @@ Runs: `opScan`
 
 Scan quota, enrich keys, and save album memberships. Pass `{ "downloadOriginals": true, "limits": { "maxItems": 500, "maxGB": 10 } }` to also prepare a bounded batch. `albumIds` is optional: omit it to include the library and archive. Whole-library scans accept optional `filters`, e.g. `{ "mediaType": "videos", "dateFrom": "2026-01-01", "dateTo": "2026-12-31" }`. Media type is `images`, `videos`, or `both` (default). Dates are inclusive capture days; omit a bound or use `""` to leave it open. Filters apply with or without automatic downloads.
 
+Set `"fetchEdits": true` together with `"downloadOriginals": true` to store Google Photos-edited capture time and coordinates on the matching entries and persist a `metadataPlan`. Trash & Push then writes them into a temporary push copy. `fetchEdits` without automatic downloads is rejected, and the option cannot be changed while an unfinished migration or active batch exists.
+
 ## POST /api/download-albums
 
 Pass `{ "albumIds": ["..."] }` or `{ "scanAll": true }` to download missing originals for scanned quota-consuming items in that scope. Optional `limits` uses the same format as scan-full. With `scanAll: true`, omit `filters` to reuse the saved filters, or supply matching filters. An active batch retains its original limits and filters. The operation links completed files in the manifest and reports progress via SSE. `POST /api/stop` stops before the next file.

@@ -118,6 +118,12 @@ export async function batchQuotaInfo(cdp, tokens, mediaKeys) {
   return results;
 }
 
+export async function quotaInfo(cdp, tokens, mediaKey) {
+  if (!mediaKey) return null;
+  const results = await batchQuotaInfo(cdp, tokens, [mediaKey]);
+  return results.find(qi => qi?.[0] === mediaKey) ?? results[0] ?? null;
+}
+
 export async function archivePhoto(cdp, tokens, mediaKey) {
   const r = await cdp.evaluate(`
     (async () => {

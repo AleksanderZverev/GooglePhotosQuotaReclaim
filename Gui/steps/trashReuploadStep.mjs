@@ -1,9 +1,10 @@
 import fs from 'fs';
 import path from 'path';
 import { connectCdp } from '../lib/cdp.mjs';
-import { getTokens, enumerateAll, listAllAlbums } from '../lib/rpc.mjs';
+import { getTokens, enumerateAll, listAllAlbums, quotaInfo } from '../lib/rpc.mjs';
 import { readManifest, writeManifest } from '../lib/manifest.mjs';
-import { migrationItems } from '../lib/batch.mjs';
+import { metadataPlan, migrationItems } from '../lib/batch.mjs';
+import { applyQuotaEdits, hasEdits, writeMediaMetadata } from '../lib/mediaMetadata.mjs';
 import { adb, adbAsync, checkAdb, safeName, pixelMediaPath, scanPixelMedia } from '../lib/adb.mjs';
 import { log, opStart, opEnd, isStopRequested } from '../lib/sse.mjs';
 
@@ -75,6 +76,7 @@ export async function repushStep({ concurrency = 3 } = {}) {
   }
   try {
     const manifest = readManifest();
+    const writeMetadata = Boolean(metadataPlan(manifest)?.write);
     const items = migrationItems(manifest).filter(i => i.trashedAt && i.downloadedAs && !i.reuploadComplete);
     if (!items.length) {
       const msg = 'No trashed items to repush';
@@ -104,7 +106,7 @@ export async function repushStep({ concurrency = 3 } = {}) {
         const label = item.filename || item.mediaKey.slice(0, 16);
         try {
           log(`[${n}/${toPush.length}] Pushing ${label}...`);
-          await pushPhotoToPixel(item);
+          await pushPhotoToPixel(item, { writeMetadata });
           item.reuploadComplete = true;
           item.reuploadedAt = new Date().toISOString();
           delete item.trashError;
@@ -164,18 +166,40 @@ export function stripExifThumbnail(buf) {
   return Buffer.concat([fixed.slice(0, newApp1End), fixed.slice(oldApp1End)]);
 }
 
-async function pushPhotoToPixel(item) {
+async function pushPhotoToPixel(item, { writeMetadata = false } = {}) {
   const rawName = path.basename(item.downloadedAs);
   const pushName = safeName(rawName);
   const remote = pixelMediaPath(pushName);
-  let fileBuf = fs.readFileSync(item.downloadedAs);
+  const fileBuf = fs.readFileSync(item.downloadedAs);
   const fixedBuf = stripExifThumbnail(fileBuf);
-  const tmpPath = fixedBuf !== fileBuf ? item.downloadedAs + '.tmp' : null;
-  if (tmpPath) fs.writeFileSync(tmpPath, fixedBuf);
+  let tmpPath = null;
   try {
+    if (writeMetadata && hasEdits(item)) {
+      tmpPath = item.downloadedAs + '.tmp';
+      fs.writeFileSync(tmpPath, fixedBuf);
+      try {
+        const result = await writeMediaMetadata(tmpPath, item, { extension: path.extname(item.downloadedAs) });
+        if (result.applied) {
+          item.metadataAppliedAt = new Date().toISOString();
+          delete item.metadataError;
+        }
+      } catch (err) {
+        if (/nothing to (write|do)/i.test(err.message)) {
+          item.metadataAppliedAt = new Date().toISOString();
+          delete item.metadataError;
+        } else {
+          item.metadataError = err.message;
+          log(`Could not apply date/GPS metadata to ${rawName}: ${err.message}`, 'warn');
+          try { fs.writeFileSync(tmpPath, fixedBuf); } catch {}
+        }
+      }
+    } else if (fixedBuf !== fileBuf) {
+      tmpPath = item.downloadedAs + '.tmp';
+      fs.writeFileSync(tmpPath, fixedBuf);
+    }
     await adbAsync(['push', tmpPath ?? item.downloadedAs, remote]);
   } finally {
-    if (tmpPath) fs.unlinkSync(tmpPath);
+    if (tmpPath) { try { fs.unlinkSync(tmpPath); } catch {} }
   }
   item.pushedAs = pushName;
   await scanPixelMedia(pushName);
@@ -221,6 +245,7 @@ export async function trashReuploadStep({ mediaKeys: filterKeys, saveAlbumsFirst
     }
 
     const tokens = await getTokens(cdp);
+    const writeMetadata = Boolean(metadataPlan(manifest)?.write);
     let counter = 0;
     let completedCount = 0;
     let totalDone = 0;
@@ -238,6 +263,14 @@ export async function trashReuploadStep({ mediaKeys: filterKeys, saveAlbumsFirst
         const n = ++counter;
         const label = item.filename || item.mediaKey.slice(0, 16);
         try {
+          if (writeMetadata && !item.trashedAt) {
+            try {
+              const qi = await quotaInfo(cdp, tokens, item.mediaKey);
+              if (qi && applyQuotaEdits(item, qi)) writeManifest(manifest);
+            } catch (err) {
+              log(`Could not refresh date/GPS for ${label}: ${err.message}`, 'warn');
+            }
+          }
           if (!item.trashedAt) {
             log(`[${n}/${items.length}] Trashing ${label}...`);
             await trashPhoto(cdp, tokens, item.dedupKey);
@@ -255,7 +288,7 @@ export async function trashReuploadStep({ mediaKeys: filterKeys, saveAlbumsFirst
             }
           } else log(`[${n}/${items.length}] Resuming transfer of ${label} (already trashed)...`);
 
-          await pushPhotoToPixel(item);
+          await pushPhotoToPixel(item, { writeMetadata });
           item.reuploadComplete = true;
           item.reuploadedAt = new Date().toISOString();
           delete item.trashError;

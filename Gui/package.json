@@ -6,6 +6,7 @@
     "start": "node server.mjs"
   },
   "dependencies": {
+    "exiftool-vendored": "^39.4.0",
     "ws": "^8.21.0"
   }
 }

@@ -3,8 +3,9 @@ import { getTokens, callRpc, enumerateAll, enumerateAlbumCached, batchQuotaInfo,
 import { readManifest, writeManifest } from '../lib/manifest.mjs';
 import { log, opStart, opEnd } from '../lib/sse.mjs';
 import { downloadMissingItems, validAlbumIds } from './downloadStep.mjs';
-import { activeBatchPlan, migrationItems, needsRecovery, readBatchLimits, scanFilterPlan } from '../lib/batch.mjs';
+import { activeBatchPlan, metadataPlan, migrationItems, needsRecovery, readBatchLimits, scanFilterPlan } from '../lib/batch.mjs';
 import { hasScanFilters, matchesCaptureDate, matchesMediaType, readScanFilters } from '../lib/scanFilters.mjs';
+import { applyQuotaEdits } from '../lib/mediaMetadata.mjs';
 
 async function enumerateLibrary(cdp, tokens) {
   const items = [];
@@ -232,7 +233,7 @@ async function enrichDedupKeys(cdp, tokens, manifest) {
   return enriched;
 }
 
-export async function scanFullStep({ albumIds, downloadOriginals = false, limits, filters } = {}) {
+export async function scanFullStep({ albumIds, downloadOriginals = false, fetchEdits = false, limits, filters } = {}) {
   clearAlbumsCache(); // fresh fetch on every explicit scan
   const scanAll = !albumIds?.length;
   opStart('scan-full');
@@ -240,6 +241,9 @@ export async function scanFullStep({ albumIds, downloadOriginals = false, limits
   try {
     const scanFilters = readScanFilters(scanAll ? filters : undefined);
     const filtered = hasScanFilters(scanFilters);
+    if (fetchEdits && !downloadOriginals) {
+      throw new Error('Enable automatic downloads to fetch manual date and GPS edits');
+    }
     if (downloadOriginals) {
       if (!scanAll && !validAlbumIds(albumIds)) throw new Error('Select valid albums or scan the whole library');
       readBatchLimits(limits);
@@ -254,6 +258,10 @@ export async function scanFullStep({ albumIds, downloadOriginals = false, limits
     if ((batch && (filtered || filterPlan) && !sameFilters) ||
         ((filtered || filterPlan) && !sameFilters && manifest.some(needsRecovery))) {
       throw new Error('Finish and reset the current migration before changing the scan filters');
+    }
+    const editsActive = Boolean(metadataPlan(manifest)?.write);
+    if (downloadOriginals && fetchEdits !== editsActive && (batch || manifest.some(needsRecovery))) {
+      throw new Error('Finish and reset the current migration before changing the date/GPS metadata option');
     }
     log(`Scanning... (account: ${tokens.path})`);
 
@@ -274,6 +282,14 @@ export async function scanFullStep({ albumIds, downloadOriginals = false, limits
     const newEntries = buildQuotaManifestEntries(quotaInfos, existingKeys, dedupMap, albumToKeys, albumTitleMap, archivedKeys, archiveScanned, albumToForeignKeys, albumSharedMap);
     manifest.push(...newEntries);
 
+    if (fetchEdits) {
+      const quotaByKey = new Map(quotaInfos.filter(qi => qi?.[0]).map(qi => [qi[0], qi]));
+      for (const item of manifest) {
+        const qi = quotaByKey.get(item.mediaKey);
+        if (qi) applyQuotaEdits(item, qi);
+      }
+    }
+
     const matchingQuota = quotaInfos.filter(qi => qi?.[30]?.[0] === 1);
     const matchingIds = new Set(matchingQuota.map(qi => dedupMap.get(qi[0]) || qi[0]));
     const matchingMediaKeys = new Set(matchingQuota.map(qi => qi[0]));
@@ -293,6 +309,11 @@ export async function scanFullStep({ albumIds, downloadOriginals = false, limits
           item.isArchived = true;
         }
       }
+    }
+
+    if (downloadOriginals) {
+      for (const item of manifest) { if (item.metadataPlan) delete item.metadataPlan; }
+      if (fetchEdits && manifest.length) manifest[0].metadataPlan = { write: true };
     }
 
     writeManifest(manifest);

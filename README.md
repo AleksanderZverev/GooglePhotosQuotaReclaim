@@ -12,7 +12,7 @@ Reclaim Google Photos storage quota. Finds quota-consuming photos and videos, do
 - **Automatic transfer to Pixel** — pushes files directly to the device over USB using ADB, no manual copying required
 - **Incremental & resumable** — every step is idempotent; you can stop and continue at any point without losing progress
 - **Parallel processing** — configurable number of concurrent streams for faster trash and re-upload
-- **Metadata preservation** — optional integration with [GooglePhotosTakeoutHelper Neo](https://github.com/Xentraxx/GooglePhotosTakeoutHelper_Neo) to restore original dates and GPS from Takeout sidecars before re-uploading
+- **Metadata preservation** — optionally copies dates and GPS edited in Google Photos into each file before transfer using bundled ExifTool; Takeout sidecars can still be prepared separately for other metadata workflows
 - **Intuitive GUI** — step-by-step interface guides you through the entire process with real-time progress
 - **English, Russian, Traditional Chinese, Simplified Chinese, and Japanese interface** — switch languages with one click
 
@@ -60,7 +60,7 @@ Messages such as `adb server version (40) doesn't match this client (41)` follow
 ## How it works
 
 1. **Scan & Prepare** — select albums in the sidebar (or enable *Scan all library*) to find all photos that consume quota; the app also detects which ones are archived and saves album memberships
-2. **Get originals** — enable **Download files automatically for reuploading** in step 2, or click **Download missing** in step 3 after a scan. The app downloads quota-consuming photos and videos from the scan scope to `downloads/automatic/` and links them to the manifest by media ID. **Match** is only needed for manually downloaded files placed directly in `downloads/`.
+2. **Get originals** — enable **Download files automatically for reuploading** in step 2, or click **Download missing** in step 3 after a scan. To also carry over dates and locations edited in Google Photos, enable **Fetch manual date and GPS edits (if auto-download is toggled above)**. The app downloads quota-consuming photos and videos from the scan scope to `downloads/automatic/` and links them to the manifest by media ID. **Match** is only needed for manually downloaded files placed directly in `downloads/`.
 3. **Trash + Reupload** — deletes photos from Google Photos cloud and pushes them to the Pixel via USB *(irreversible step)*
 4. **Wait for backup** — Google Photos on the Pixel backs up the files at the quality configured on the phone: Original quality for Pixel 1, **Storage Saver for Pixel 4 XL**
 5. **Verify** — confirms that each matched replacement is quota-free, at either Original quality or Storage Saver; use the View button to see which ones are still pending
@@ -78,13 +78,13 @@ Messages such as `adb server version (40) doesn't match this client (41)` follow
 7. Run Verify, then Restore Albums & Archives. Compare each replacement's date/time, location, and album memberships against the originals. Verification checks quota, **not metadata fidelity**. If re-upload is suppressed or files are auto-trashed, stop and inspect the pilot before permanently deleting anything.
 8. Run Cleanup only after those checks pass. Keep the local originals and manifest until satisfied with the results. Files pushed through the standalone folder tool are not manifest-tracked and are not automatically cleaned up.
 
-Storage Saver can recompress photos, resize photos above 16 MP, and reduce videos above 1080p to 1080p. This trial assumes dates/GPS are embedded in the originals. Google Photos-only manual edits and estimated locations are not restored by this workflow. For Takeout sidecar preparation, evaluate [GooglePhotosTakeoutHelper Neo](https://github.com/Xentraxx/GooglePhotosTakeoutHelper_Neo) with ExifTool separately.
+Storage Saver can recompress photos, resize photos above 16 MP, and reduce videos above 1080p to 1080p. Camera-recorded EXIF dates/GPS are preserved in the downloaded original. With **Fetch manual date and GPS edits** enabled, the app also writes Google Photos-edited capture dates and estimated locations into a temporary copy before transfer: JPEG/PNG/WebP use EXIF, while MP4/MOV use QuickTime metadata. Metadata fidelity is not verified by Verify — compare the pilot results. For Takeout-only metadata such as descriptions or sidecar details, evaluate [GooglePhotosTakeoutHelper Neo](https://github.com/Xentraxx/GooglePhotosTakeoutHelper_Neo) with ExifTool separately.
 
 A file in several selected albums downloads once. Use **Stop** to finish the current file and stop before the next, or **Download missing** to retry failed files. Automatic filenames have unique prefixes to avoid collisions on disk and on the Pixel; the original filenames are retained in the manifest. The app downloads the media without merging Takeout sidecars.
 
 ## Process a large library in batches
 
-1. Check **Scan all library** and **Download files automatically for reuploading**. Under **Scan all library - Extra options**, set **Maximum items**, **Maximum size (GB)**, or both. For example, `500` items and `10` GB prepares at most 500 files using at most 10 billion bytes of original media. Leave both blank only if you want unlimited downloads.
+1. Check **Scan all library** and **Download files automatically for reuploading**. To transfer dates and locations edited in Google Photos, also check **Fetch manual date and GPS edits** directly below it. Under **Scan all library - Extra options**, set **Maximum items**, **Maximum size (GB)**, or both. For example, `500` items and `10` GB prepares at most 500 files using at most 10 billion bytes of original media. Leave both blank only if you want unlimited downloads.
 2. Click **Scan**. The app still scans the entire library and archive. Only quota-consuming originals that fit the batch are downloaded. Files too large for the remaining budget are deferred so smaller ones can fit. Leave disk headroom for existing files, manifest writes, and temporary files used for Pixel transfer.
 3. Before pushing, use **Download missing** with the same account and scan scope to retry a partial batch. The limits are saved in the manifest and count files already prepared for that batch. The pipeline uses only the active batch, even if other files were matched earlier.
 4. Run **Trash & Push**, wait for the Pixel backup, then **Verify** and **Restore Albums & Archives**. Check the results and run **Cleanup Pixel** while the manifest still tracks the files on the phone.
@@ -95,10 +95,10 @@ A file in several selected albums downloads once. Use **Stop** to finish the cur
 
 ## Development checks
 
-Run the focused offline regression checks from the repository root with:
+Install dependencies first with `cd Gui && npm install` (includes `ws` and the bundled ExifTool). Then run the focused offline regression checks from the repository root with:
 
 ```sh
-node --experimental-vm-modules --test Gui/tests/pixel-workflow.test.mjs Gui/tests/album-download.test.mjs
+node --experimental-vm-modules --test Gui/tests/pixel-workflow.test.mjs Gui/tests/album-download.test.mjs Gui/tests/metadata.test.mjs
 ```
 
 These mock Google Photos and ADB; they do not access your account or phone. An actual small-device trial is still needed to check backup and metadata behavior.

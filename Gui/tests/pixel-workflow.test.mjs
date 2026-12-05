@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { SourceTextModule, SyntheticModule } from 'node:vm';
 import * as batch from '../lib/batch.mjs';
 import * as scanFilters from '../lib/scanFilters.mjs';
+import * as mediaMetadata from '../lib/mediaMetadata.mjs';
+import { manifestStats } from '../lib/manifest.mjs';
 
 // Run actual operation modules with in-memory manifests and mocked external I/O.
 async function load(file, overrides = {}) {
@@ -16,7 +19,7 @@ async function load(file, overrides = {}) {
     '../lib/rpc.mjs': {
       getTokens: async () => ({ path: '/', at: '', fsid: '', bl: '' }),
       enumerateAll: async () => [], listAllAlbums: async () => [],
-      batchQuotaInfo: async () => [], archivePhoto: async () => {},
+      batchQuotaInfo: async () => [], quotaInfo: async () => null, archivePhoto: async () => {},
     },
     '../lib/manifest.mjs': { readManifest: () => [], writeManifest() {} },
     '../lib/sse.mjs': { log() {}, opStart() {}, opEnd() {}, isStopRequested: () => false },
@@ -29,6 +32,7 @@ async function load(file, overrides = {}) {
     './trashReuploadStep.mjs': { stripExifThumbnail: value => value },
     '../lib/batch.mjs': batch,
     '../lib/scanFilters.mjs': scanFilters,
+    '../lib/mediaMetadata.mjs': mediaMetadata,
     './batch.mjs': batch,
     ...overrides,
   };
@@ -80,6 +84,72 @@ test('whole-library scan filters capture days and media before preparing a batch
   assert.equal(batch.migrationItems(manifest)[0].isArchived, true);
   assert.equal((await scanFullStep({ filters, downloadOriginals: true, limits: { maxItems: 1 } })).ok, true);
   assert.deepEqual(downloadIds, ['archive']);
+});
+
+test('scan stores manual date and GPS edits and persists the metadata plan', async () => {
+  const raw = [
+    ['existing', null, Date.parse('2019-05-04T10:34:56Z'), 'dedup-existing'],
+    ['new', null, Date.parse('2020-06-05T11:22:33Z'), 'dedup-new'],
+  ];
+  const edits = {
+    existing: { time: Date.parse('2019-05-04T10:34:56Z'), offset: 0, lat: 48.8584, lon: 2.2945 },
+    new: { time: Date.parse('2020-06-05T11:22:33Z'), offset: 3600000, lat: 41.9028, lon: 12.4964 },
+  };
+  const manifest = [{
+    mediaKey: 'existing', dedupKey: 'dedup-existing', filename: 'existing.jpg', consumesQuota: true,
+  }];
+  const { scanFullStep } = await load('../steps/scanStep.mjs', {
+    '../lib/manifest.mjs': { readManifest: () => manifest, writeManifest() {} },
+    '../lib/rpc.mjs': {
+      clearAlbumsCache() {}, getTokens: async () => ({ path: '/' }), listAllAlbums: async () => [],
+      enumerateAll: async (_, __, options) => options?.archive ? [] : raw,
+      enumerateAlbumCached: async () => [], callRpc: async () => [],
+      batchQuotaInfo: async () => raw.map(row => {
+        const qi = [row[0], null, `${row[0]}.jpg`];
+        const edit = edits[row[0]];
+        qi[3] = edit.time;
+        qi[4] = edit.offset;
+        qi[9] = [[Math.round(edit.lat * 1e7), Math.round(edit.lon * 1e7)], false, null, 1];
+        qi[30] = [1];
+        return qi;
+      }),
+    },
+    './downloadStep.mjs': { validAlbumIds: () => true, downloadMissingItems: async () => ({ ok: true }) },
+  });
+  const result = await scanFullStep({ downloadOriginals: true, fetchEdits: true, limits: { maxItems: 5 } });
+  assert.equal(result.ok, true);
+  const existing = manifest.find(item => item.mediaKey === 'existing');
+  const added = manifest.find(item => item.mediaKey === 'new');
+  assert.equal(existing.captureTime, edits.existing.time);
+  assert.equal(existing.captureOffsetMs, 0);
+  assert.equal(existing.latitude, edits.existing.lat);
+  assert.equal(existing.longitude, edits.existing.lon);
+  assert.equal(added.captureTime, edits.new.time);
+  assert.equal(added.captureOffsetMs, 3600000);
+  assert.equal(added.latitude, edits.new.lat);
+  assert.equal(added.longitude, edits.new.lon);
+  assert.deepEqual(batch.metadataPlan(manifest), { write: true });
+  assert.equal(manifestStats(manifest).metadataEdits, true);
+});
+
+test('scan refuses to change the metadata option during an unfinished migration', async () => {
+  const manifest = [{
+    mediaKey: 'existing', dedupKey: 'dedup-existing', filename: 'existing.jpg',
+    consumesQuota: true, trashedAt: '2026-01-01', downloaded: true,
+    downloadedAs: '/downloads/existing.jpg', metadataPlan: { write: true },
+  }];
+  const { scanFullStep } = await load('../steps/scanStep.mjs', {
+    '../lib/manifest.mjs': { readManifest: () => manifest, writeManifest() {} },
+    '../lib/rpc.mjs': {
+      clearAlbumsCache() {}, getTokens: async () => ({ path: '/' }), listAllAlbums: async () => [],
+      enumerateAll: async () => [], enumerateAlbumCached: async () => [], callRpc: async () => [],
+      batchQuotaInfo: async () => [],
+    },
+    './downloadStep.mjs': { validAlbumIds: () => true, downloadMissingItems: async () => ({ ok: true }) },
+  });
+  const result = await scanFullStep({ downloadOriginals: true, fetchEdits: false, limits: { maxItems: 1 } });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /date\/GPS metadata option/);
 });
 
 test('scan filter validation rejects impossible dates and reversed ranges', () => {
@@ -377,6 +447,101 @@ test('Trash & Push ignores already-matched files outside the active batch', asyn
   assert.equal((await trashReuploadStep({ saveAlbumsFirst: false })).done, 1);
   assert.deepEqual(pushed, ['/downloads/inside.mp4']);
   assert.equal(manifest[0].trashedAt, undefined);
+});
+
+test('Trash & Push refreshes and writes date/GPS metadata into a temporary push copy', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gphotos-metadata-'));
+  const file = path.join(dir, 'photo.jpg');
+  const original = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+  fs.writeFileSync(file, original);
+  const refreshed = { time: Date.parse('2021-07-08T09:10:11Z'), offset: 7200000, lat: -33.8688, lon: 151.2093 };
+  const manifest = [{
+    mediaKey: 'photo', dedupKey: 'dedup-photo', filename: 'photo.jpg', downloaded: true,
+    downloadedAs: file, consumesQuota: true, captureTime: Date.parse('2000-01-01T00:00:00Z'),
+    captureOffsetMs: 0, latitude: 1, longitude: 2, metadataPlan: { write: true },
+  }];
+  const applied = [];
+  const pushes = [];
+  const { trashReuploadStep } = await load('../steps/trashReuploadStep.mjs', {
+    '../lib/manifest.mjs': { readManifest: () => manifest, writeManifest() {} },
+    '../lib/cdp.mjs': { connectCdp: async () => ({ close() {}, evaluate: async () => ({ status: 200, hasError: false }) }) },
+    '../lib/rpc.mjs': {
+      getTokens: async () => ({ at: 'a', fsid: 'f', bl: 'b', path: '/' }),
+      enumerateAll: async () => [], listAllAlbums: async () => [],
+      quotaInfo: async () => {
+        const qi = ['photo', null, 'photo.jpg'];
+        qi[3] = refreshed.time;
+        qi[4] = refreshed.offset;
+        qi[9] = [[Math.round(refreshed.lat * 1e7), Math.round(refreshed.lon * 1e7)]];
+        qi[30] = [1];
+        return qi;
+      },
+    },
+    '../lib/mediaMetadata.mjs': {
+      applyQuotaEdits: mediaMetadata.applyQuotaEdits,
+      hasEdits: mediaMetadata.hasEdits,
+      writeMediaMetadata: async (temp, media, options) => {
+        applied.push({ temp, media: { ...media }, extension: options.extension });
+        fs.writeFileSync(temp, 'metadata-written');
+        return { applied: true };
+      },
+    },
+    '../lib/adb.mjs': {
+      adb() {}, checkAdb: () => true, safeName: name => name,
+      pixelMediaPath: name => `/sdcard/DCIM/Camera/${name}`, scanPixelMedia: async () => {},
+      adbAsync: async args => {
+        pushes.push(args[1]);
+        assert.equal(args[1], `${file}.tmp`);
+        assert.equal(fs.readFileSync(args[1], 'utf8'), 'metadata-written');
+      },
+    },
+  });
+  const result = await trashReuploadStep({ concurrency: 1, saveAlbumsFirst: false });
+  assert.equal(result.ok, true);
+  assert.deepEqual(pushes, [`${file}.tmp`]);
+  assert.equal(applied.length, 1);
+  assert.equal(applied[0].media.captureTime, refreshed.time);
+  assert.equal(applied[0].media.latitude, refreshed.lat);
+  assert.equal(applied[0].extension, '.jpg');
+  assert.ok(manifest[0].metadataAppliedAt);
+  assert.deepEqual(fs.readFileSync(file), original);
+  assert.equal(fs.existsSync(`${file}.tmp`), false);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('Repush applies stored date/GPS metadata to already-trashed items', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gphotos-repush-metadata-'));
+  const file = path.join(dir, 'photo.jpg');
+  fs.writeFileSync(file, Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+  const manifest = [{
+    mediaKey: 'photo', dedupKey: 'dedup-photo', filename: 'photo.jpg', trashedAt: '2026-01-01',
+    downloadedAs: file, captureTime: Date.parse('2019-05-04T10:34:56Z'), captureOffsetMs: 0,
+    latitude: 48.8584, longitude: 2.2945, metadataPlan: { write: true },
+  }];
+  const applied = [];
+  const { repushStep } = await load('../steps/trashReuploadStep.mjs', {
+    '../lib/manifest.mjs': { readManifest: () => manifest, writeManifest() {} },
+    '../lib/mediaMetadata.mjs': {
+      applyQuotaEdits: mediaMetadata.applyQuotaEdits,
+      hasEdits: mediaMetadata.hasEdits,
+      writeMediaMetadata: async (temp, media, options) => {
+        applied.push({ media: { ...media }, extension: options.extension });
+        return { applied: true };
+      },
+    },
+    '../lib/adb.mjs': {
+      adb() {}, checkAdb: () => true, safeName: name => name,
+      pixelMediaPath: name => `/sdcard/DCIM/Camera/${name}`, scanPixelMedia: async () => {},
+      adbAsync: async () => {},
+    },
+  });
+  assert.equal((await repushStep()).ok, true);
+  assert.equal(applied.length, 1);
+  assert.equal(applied[0].media.latitude, 48.8584);
+  assert.equal(applied[0].extension, '.jpg');
+  assert.ok(manifest[0].metadataAppliedAt);
+  assert.equal(manifest[0].reuploadComplete, true);
+  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test('pending-push statistics expose recovery even when no uploads succeeded', async () => {
