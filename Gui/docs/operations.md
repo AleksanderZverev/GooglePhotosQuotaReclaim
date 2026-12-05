@@ -65,6 +65,8 @@ This is only needed for items added by an older version of the scan script, or f
 
 `limits` accepts `maxItems` and/or decimal `maxGB`. A bounded run persists a `batchPlan` in the manifest and marks successfully prepared entries with `downloadBatch`. Retries use the original scope and limits; already prepared members count toward both budgets. Known oversize files are deferred before the request, and the stream enforces the remaining bytes before writing. Limits apply to batch media bytes. Trash & Push, Repush, Verify, Restore and Pixel Cleanup operate on marked members while a plan exists. A batch that has begun migrating cannot add more files until reset.
 
+Whole-library `filters` narrow the timeline by inclusive capture day (`lcxiM` timestamp and offset), then classify media by the timeline video marker with filename extensions as a fallback. Matching quota items are marked `inScanFilter`, and `scanFilterPlan` persists the filter settings. Manual Match and migration steps use this scope when there is no bounded batch; a bounded batch narrows it further. Filtered downloads reuse the scan’s saved scope, so a change requires a new scan, and an active batch must be finished and reset before changing filters.
+
 Reset checks for unfinished trashed entries across the manifest before deleting anything. **Force reset** bypasses this check and discards unfinished recovery and album restoration records. The separate **Remove tracked automatic downloads** option deletes manifest-tracked automatic files while preserving manually added files and unrelated directory contents. Both options are off by default. Reset acts on PC files only. Scan again to build the next batch from the current quota state.
 
 ## opTrashReupload({ mediaKeys?, saveAlbumsFirst? })

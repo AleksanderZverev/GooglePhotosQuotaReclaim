@@ -6,6 +6,7 @@ import path from 'node:path';
 import { SourceTextModule, SyntheticModule } from 'node:vm';
 import { downloadOriginal, DownloadBudgetError } from '../lib/download.mjs';
 import * as batch from '../lib/batch.mjs';
+import * as scanFilters from '../lib/scanFilters.mjs';
 import { resetMigration } from '../lib/reset.mjs';
 
 const url = 'https://photos.google.com/download?token=test';
@@ -141,6 +142,7 @@ test('album download skips quota-free, out-of-scope and completed entries and re
     '../lib/manifest.mjs': { readManifest: () => manifest, writeManifest() {} },
     '../lib/config.mjs': { DOWNLOADS_DIR: '/downloads' },
     '../lib/batch.mjs': batch,
+    '../lib/scanFilters.mjs': scanFilters,
     '../lib/download.mjs': { DownloadBudgetError, downloadOriginal: async (_, __, item) => {
       attempts.push(item.mediaKey);
       if (item.mediaKey === 'retry' && fail) throw new Error('transfer interrupted');
@@ -179,6 +181,7 @@ test('whole-library batches include the archive and keep both caps across retrie
     '../lib/config.mjs': { DOWNLOADS_DIR: '/downloads' },
     '../lib/manifest.mjs': { readManifest: () => manifest, writeManifest() {} },
     '../lib/batch.mjs': batch,
+    '../lib/scanFilters.mjs': scanFilters,
     '../lib/download.mjs': { DownloadBudgetError, downloadOriginal: async (_, __, item, ___, ____, remaining) => {
       attempts.push([item.mediaKey, remaining]);
       if (remaining < 2) throw new DownloadBudgetError();
@@ -201,4 +204,37 @@ test('whole-library batches include the archive and keep both caps across retrie
   assert.equal(attempts.length, 2);
   assert.equal((await mod.namespace.downloadAlbumsStep({ scanAll: true, limits: { maxItems: 3 } })).ok, false);
   assert.deepEqual(batch.migrationItems(manifest).map(i => i.mediaKey), ['photo', 'archive']);
+});
+
+test('download retry honors saved scan membership and rejects different filters', async () => {
+  const filters = scanFilters.readScanFilters({ mediaType: 'videos' });
+  const manifest = [
+    { mediaKey: 'photo', consumesQuota: true, scanFilterPlan: { path: '/', filters } },
+    { mediaKey: 'video', consumesQuota: true, inScanFilter: true },
+  ];
+  const attempts = [];
+  const mocks = {
+    'node:fs': { default: { statSync: () => ({ size: 2, isFile: () => true }) } },
+    '../lib/cdp.mjs': { connectCdp: async () => ({ close() {} }) },
+    '../lib/rpc.mjs': { getTokens: async () => ({ path: '/' }), enumerateAll: async () => [['photo'], ['video']] },
+    '../lib/config.mjs': { DOWNLOADS_DIR: '/downloads' },
+    '../lib/manifest.mjs': { readManifest: () => manifest, writeManifest() {} },
+    '../lib/batch.mjs': batch,
+    '../lib/scanFilters.mjs': scanFilters,
+    '../lib/download.mjs': { DownloadBudgetError, downloadOriginal: async (_, __, item) => {
+      attempts.push(item.mediaKey);
+      return '/downloads/video.mp4';
+    } },
+    '../lib/sse.mjs': { isStopRequested: () => false, log() {}, opStart() {}, opEnd() {} },
+  };
+  const mod = new SourceTextModule(await fs.readFile(new URL('../steps/downloadStep.mjs', import.meta.url), 'utf8'));
+  await mod.link(name => new SyntheticModule(Object.keys(mocks[name]), function () {
+    for (const [k, v] of Object.entries(mocks[name])) this.setExport(k, v);
+  }));
+  await mod.evaluate();
+  const options = { scanAll: true, limits: { maxItems: 1 } };
+  assert.equal((await mod.namespace.downloadAlbumsStep(options)).downloaded, 1);
+  assert.equal((await mod.namespace.downloadAlbumsStep({ ...options, filters: { mediaType: 'images' } })).ok, false);
+  assert.equal((await mod.namespace.downloadAlbumsStep(options)).downloaded, 0);
+  assert.deepEqual(attempts, ['video']);
 });

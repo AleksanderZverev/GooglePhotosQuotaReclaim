@@ -4,12 +4,20 @@ import { getTokens, enumerateAll } from '../lib/rpc.mjs';
 import { readManifest, writeManifest } from '../lib/manifest.mjs';
 import { DOWNLOADS_DIR } from '../lib/config.mjs';
 import { downloadOriginal, DownloadBudgetError } from '../lib/download.mjs';
-import { activeBatchItems, activeBatchPlan, needsRecovery, readBatchLimits } from '../lib/batch.mjs';
+import { activeBatchItems, activeBatchPlan, needsRecovery, readBatchLimits, scanFilterPlan } from '../lib/batch.mjs';
+import { hasScanFilters, readScanFilters } from '../lib/scanFilters.mjs';
 import { isStopRequested, log, opStart, opEnd } from '../lib/sse.mjs';
 
-export async function downloadMissingItems(cdp, tokens, manifest, albumItems, { albumIds, limits = {} } = {}) {
+export async function downloadMissingItems(cdp, tokens, manifest, albumItems, { albumIds, limits = {}, filters } = {}) {
   const requested = readBatchLimits(limits);
   const active = activeBatchItems(manifest);
+  const filterPlan = scanFilterPlan(manifest);
+  const scanFilters = readScanFilters(filters ?? (albumIds?.length ? undefined : filterPlan?.filters));
+  const filtered = hasScanFilters(scanFilters);
+  if (manifest.length && (filterPlan || filtered) && (albumIds?.length || !filterPlan || filterPlan.path !== tokens.path ||
+      JSON.stringify(filterPlan.filters) !== JSON.stringify(scanFilters))) {
+    throw new Error('Run Scan & Prepare with these filters before downloading');
+  }
   const scope = JSON.stringify([tokens.path, albumIds?.length ? [...new Set(albumIds)].sort() : null]);
   let batch = activeBatchPlan(manifest);
   if (batch) {
@@ -35,6 +43,7 @@ export async function downloadMissingItems(cdp, tokens, manifest, albumItems, { 
     return stat?.isFile() ? stat.size : 0;
   };
   const candidates = manifest.filter(i => i.consumesQuota && !i.trashedAt && !i.reuploadComplete &&
+    (!filtered || i.inScanFilter) &&
     (mediaKeys.has(i.mediaKey) || (i.dedupKey && dedupKeys.has(i.dedupKey))));
   const seen = new Set(candidates.filter(i => localSize(i) > 0).map(i => i.dedupKey || i.mediaKey));
   const activeSet = new Set(active);
@@ -88,7 +97,7 @@ export function validAlbumIds(ids) {
   return Array.isArray(ids) && ids.length > 0 && ids.every(id => typeof id === 'string' && /^[\w-]+$/.test(id));
 }
 
-export async function downloadAlbumsStep({ albumIds, scanAll = false, limits } = {}) {
+export async function downloadAlbumsStep({ albumIds, scanAll = false, limits, filters } = {}) {
   opStart('download-albums');
   let cdp;
   try {
@@ -103,7 +112,9 @@ export async function downloadAlbumsStep({ albumIds, scanAll = false, limits } =
       const items = await enumerateAll(cdp, tokens, options);
       for (const item of items) albumItems.push(item);
     }
-    const result = await downloadMissingItems(cdp, tokens, readManifest(), albumItems, { albumIds: scanAll === true ? undefined : albumIds, limits });
+    const result = await downloadMissingItems(cdp, tokens, readManifest(), albumItems, {
+      albumIds: scanAll === true ? undefined : albumIds, limits, filters: scanAll === true ? filters : undefined,
+    });
     opEnd('download-albums', result.ok, result.summary);
     return result;
   } catch (err) {

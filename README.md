@@ -60,7 +60,7 @@ Messages such as `adb server version (40) doesn't match this client (41)` follow
 ## How it works
 
 1. **Scan & Prepare** — select albums in the sidebar (or enable *Scan all library*) to find all photos that consume quota; the app also detects which ones are archived and saves album memberships
-2. **Get originals** — enable **Download originals after scanning** in step 2, or click **Download missing** in step 3 after a scan. The app downloads quota-consuming photos and videos from the scan scope to `downloads/automatic/` and links them to the manifest by media ID. **Match** is only needed for manually downloaded files placed directly in `downloads/`.
+2. **Get originals** — enable **Download files automatically for reuploading** in step 2, or click **Download missing** in step 3 after a scan. The app downloads quota-consuming photos and videos from the scan scope to `downloads/automatic/` and links them to the manifest by media ID. **Match** is only needed for manually downloaded files placed directly in `downloads/`.
 3. **Trash + Reupload** — deletes photos from Google Photos cloud and pushes them to the Pixel via USB *(irreversible step)*
 4. **Wait for backup** — Google Photos on the Pixel backs up the files at the quality configured on the phone: Original quality for Pixel 1, **Storage Saver for Pixel 4 XL**
 5. **Verify** — confirms that each matched replacement is quota-free, at either Original quality or Storage Saver; use the View button to see which ones are still pending
@@ -84,12 +84,14 @@ A file in several selected albums downloads once. Use **Stop** to finish the cur
 
 ## Process a large library in batches
 
-1. Check **Scan all library** and **Download originals after scanning**. Set **Maximum items**, **Maximum size (GB)**, or both. For example, `500` items and `10` GB prepares at most 500 files using at most 10 billion bytes of original media. Leave both blank only if you want unlimited downloads.
+1. Check **Scan all library** and **Download files automatically for reuploading**. Under **Scan all library - Extra options**, set **Maximum items**, **Maximum size (GB)**, or both. For example, `500` items and `10` GB prepares at most 500 files using at most 10 billion bytes of original media. Leave both blank only if you want unlimited downloads.
 2. Click **Scan**. The app still scans the entire library and archive. Only quota-consuming originals that fit the batch are downloaded. Files too large for the remaining budget are deferred so smaller ones can fit. Leave disk headroom for existing files, manifest writes, and temporary files used for Pixel transfer.
 3. Before pushing, use **Download missing** with the same account and scan scope to retry a partial batch. The limits are saved in the manifest and count files already prepared for that batch. The pipeline uses only the active batch, even if other files were matched earlier.
 4. Run **Trash & Push**, wait for the Pixel backup, then **Verify** and **Restore Albums & Archives**. Check the results and run **Cleanup Pixel** while the manifest still tracks the files on the phone.
 5. Click **Reset** to clear the manifest. To release PC space, check **Remove tracked automatic downloads** before confirming; manually added files are kept. If you leave cleanup unchecked, the files stay on disk but the reset manifest no longer tracks them. Normal reset is blocked while already-trashed items need verification or restoration. Use **Force reset** only if you intend to abandon that recovery and its album restoration records. Keep separate backups of any originals you want to retain at full quality.
 6. Scan again with the same or new limits. Quota-free replacements from completed batches are excluded by the new quota scan. An original larger than your entire GB limit needs a separate batch with a higher limit.
+
+**Media type** defaults to **Both**; choose **Images** or **Videos** to narrow the scan. **Date period** uses the capture date shown on the Google Photos timeline, using UTC when no capture offset is available. Both endpoints are inclusive, and either can be left blank. Items with an unknown capture date are excluded when a date bound is set. Filters cover the library and archive and also work without automatic downloads. With a filtered scan, **Download missing** and the migration steps use the saved selection; to change filters in an active batch, finish it and reset first.
 
 ## Development checks
 

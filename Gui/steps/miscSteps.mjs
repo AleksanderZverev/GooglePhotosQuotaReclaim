@@ -50,7 +50,7 @@ export async function matchManifestStep() {
     log(`${downloadFiles.length} files in downloads/`);
     const manifest = readManifest();
     let matched = 0, matchedNoExt = 0;
-    for (const item of manifest) {
+    for (const item of migrationItems(manifest)) {
       if (item.downloaded && item.downloadedAs) continue;
       const fname = item.filename?.toLowerCase();
       if (!fname) continue;

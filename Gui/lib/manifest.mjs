@@ -1,6 +1,6 @@
 import fs from 'fs';
 import { MANIFEST_FILE } from './config.mjs';
-import { activeBatchPlan, migrationItems } from './batch.mjs';
+import { activeBatchPlan, migrationItems, scanFilterPlan } from './batch.mjs';
 
 export function readManifest() {
   if (!fs.existsSync(MANIFEST_FILE)) return [];
@@ -25,5 +25,6 @@ export function manifestStats(manifest) {
     verified: items.filter(i => i.verified === true).length,
     restored: items.filter(i => i.albumsRestored).length,
     ...(batch ? { batch: { maxItems: batch.maxItems, maxBytes: batch.maxBytes } } : {}),
+    ...(scanFilterPlan(manifest) ? { filters: scanFilterPlan(manifest).filters } : {}),
   };
 }

@@ -89,11 +89,11 @@ Runs: `opScan`
 
 ## POST /api/scan-full
 
-Scan quota, enrich keys, and save album memberships. Pass `{ "downloadOriginals": true, "limits": { "maxItems": 500, "maxGB": 10 } }` to also prepare a bounded batch. `albumIds` is optional: omit it to include the library and archive. `limits` and its fields are optional; either supplied limit is enforced.
+Scan quota, enrich keys, and save album memberships. Pass `{ "downloadOriginals": true, "limits": { "maxItems": 500, "maxGB": 10 } }` to also prepare a bounded batch. `albumIds` is optional: omit it to include the library and archive. Whole-library scans accept optional `filters`, e.g. `{ "mediaType": "videos", "dateFrom": "2026-01-01", "dateTo": "2026-12-31" }`. Media type is `images`, `videos`, or `both` (default). Dates are inclusive capture days; omit a bound or use `""` to leave it open. Filters apply with or without automatic downloads.
 
 ## POST /api/download-albums
 
-Pass `{ "albumIds": ["..."] }` or `{ "scanAll": true }` to download missing originals for scanned quota-consuming items in that scope. Optional `limits` uses the same format as scan-full. An active batch retains its original limits, including on retries. The operation links completed files in the manifest and reports progress via SSE. `POST /api/stop` stops before the next file.
+Pass `{ "albumIds": ["..."] }` or `{ "scanAll": true }` to download missing originals for scanned quota-consuming items in that scope. Optional `limits` uses the same format as scan-full. With `scanAll: true`, omit `filters` to reuse the saved filters, or supply matching filters. An active batch retains its original limits and filters. The operation links completed files in the manifest and reports progress via SSE. `POST /api/stop` stops before the next file.
 
 ## POST /api/reset-manifest
 

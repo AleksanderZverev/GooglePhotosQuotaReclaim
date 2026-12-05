@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { SourceTextModule, SyntheticModule } from 'node:vm';
 import * as batch from '../lib/batch.mjs';
+import * as scanFilters from '../lib/scanFilters.mjs';
 
 // Run actual operation modules with in-memory manifests and mocked external I/O.
 async function load(file, overrides = {}) {
@@ -27,6 +28,7 @@ async function load(file, overrides = {}) {
     },
     './trashReuploadStep.mjs': { stripExifThumbnail: value => value },
     '../lib/batch.mjs': batch,
+    '../lib/scanFilters.mjs': scanFilters,
     './batch.mjs': batch,
     ...overrides,
   };
@@ -41,6 +43,53 @@ async function load(file, overrides = {}) {
   await module.evaluate();
   return module.namespace;
 }
+
+test('whole-library scan filters capture days and media before preparing a batch', async () => {
+  const filters = { mediaType: 'videos', dateFrom: '2026-04-04', dateTo: '2026-04-04' };
+  const row = (key, time, offset, extra) => [key, null, Date.parse(time), `dedup-${key}`, offset, extra];
+  const raw = [
+    row('photo', '2026-04-04T12:00Z', 0),
+    row('before', '2026-04-04T00:30Z', -3600000),
+    row('after', '2026-04-04T23:30Z', 3600000),
+  ];
+  const archived = row('archive', '2026-04-03T23:30Z', 3600000, { 76647426: [1200] });
+  const manifest = [{ mediaKey: 'before', filename: 'old.mp4', consumesQuota: true, downloaded: true, dedupKey: 'dedup-before' }];
+  let downloadIds;
+  const { scanFullStep } = await load('../steps/scanStep.mjs', {
+    '../lib/manifest.mjs': { readManifest: () => manifest, writeManifest() {} },
+    '../lib/rpc.mjs': {
+      clearAlbumsCache() {}, getTokens: async () => ({ path: '/' }), listAllAlbums: async () => [],
+      enumerateAll: async (_, __, { archive }) => archive ? [archived] : raw,
+      enumerateAlbumCached: async () => [], callRpc: async () => [],
+      batchQuotaInfo: async (_, __, keys) => {
+        assert.deepEqual(Array.from(keys), ['photo', 'archive']);
+        return keys.map(key => {
+          const qi = [key, null, key === 'archive' ? 'archive.unknown' : 'photo.jpg'];
+          qi[30] = [1];
+          return qi;
+        });
+      },
+    },
+    './downloadStep.mjs': { validAlbumIds: () => true, downloadMissingItems: async (_, __, ___, items) => {
+      downloadIds = Array.from(items, item => item[0]);
+      return { ok: true };
+    } },
+  });
+  assert.equal((await scanFullStep({ filters })).ok, true);
+  assert.deepEqual(batch.migrationItems(manifest).map(i => i.mediaKey), ['archive']);
+  assert.equal(batch.migrationItems(manifest)[0].isArchived, true);
+  assert.equal((await scanFullStep({ filters, downloadOriginals: true, limits: { maxItems: 1 } })).ok, true);
+  assert.deepEqual(downloadIds, ['archive']);
+});
+
+test('scan filter validation rejects impossible dates and reversed ranges', () => {
+  assert.throws(() => scanFilters.readScanFilters({ dateFrom: '2026-02-29' }), /Invalid calendar date/);
+  assert.throws(() => scanFilters.readScanFilters({ dateFrom: '2026-02-02', dateTo: '2026-02-01' }), /on or before/);
+  assert.throws(() => scanFilters.readScanFilters({ mediaType: 'audio' }), /Invalid media type/);
+  const open = scanFilters.readScanFilters({ dateTo: '2026-02-02' });
+  assert.equal(scanFilters.matchesCaptureDate([null, null, Date.parse('2026-02-02T23:59Z')], open), true);
+  assert.equal(scanFilters.matchesCaptureDate([], open), false);
+});
 
 test('verification accepts quota-free Storage Saver and Original, but rejects charged/unknown quota', async () => {
   const flags = [[2], [0], [2], [1], undefined, [], [null], [99]];

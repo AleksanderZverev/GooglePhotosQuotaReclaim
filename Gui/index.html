@@ -76,7 +76,13 @@ input[type=checkbox].custom-chk:checked::after { content: ''; position: absolute
 .step-extra { display: flex; align-items: center; gap: 6px; margin-top: 5px; font-size: 11px; color: var(--muted); cursor: pointer; user-select: none; }
 .step-extra input.custom-chk { margin-top: 0; }
 .step-extra:hover { color: var(--text); }
-.step-number-input { width: 48px; margin-left: 6px; padding: 2px 4px; background: var(--surface2); border: 1px solid var(--border); border-radius: 4px; color: inherit; font-size: 12px; }
+.step-number-input, .step-filter-input { margin-left: 6px; padding: 2px 4px; background: var(--surface2); border: 1px solid var(--border); border-radius: 4px; color: inherit; font-size: 12px; }
+.step-number-input { width: 48px; }
+.step-filter-input { color-scheme: dark; }
+.step-divider { border: 0; border-top: 1px solid var(--border); margin: 10px 0 7px; }
+.step-filter-group { margin: 4px 0 0; padding: 0; border: 0; min-width: 0; }
+.step-filter-group .step-extra { flex-wrap: wrap; }
+.step-filter-group:disabled { opacity: .6; }
 #max-items, #max-gb { width: 85px; }
 
 /* Pipeline */
@@ -301,19 +307,35 @@ button.small { padding: 4px 12px; font-size: 12px; }
             <div class="step-desc" id="step2-desc">Find quota items · get dedupKeys · save album memberships · detect archived photos</div>
             <div class="step-stat pending" id="sstat-2">Select albums first</div>
             <label class="step-extra">
+              <input type="checkbox" class="custom-chk" id="chk-auto-download" disabled>
+              <span id="chk-auto-download-label">Download files automatically for reuploading</span>
+            </label>
+            <hr class="step-divider">
+            <label class="step-extra">
               <input type="checkbox" class="custom-chk" id="chk-scan-all" onchange="onScanAllChange()">
               <span id="chk-scan-all-label">Scan all library (ignore album selection)</span>
             </label>
-            <label class="step-extra">
-              <input type="checkbox" class="custom-chk" id="chk-auto-download" disabled>
-              <span id="chk-auto-download-label">Download originals after scanning</span>
-            </label>
-            <label class="step-extra"><span id="max-items-label">Maximum items</span>
-              <input class="step-number-input" id="max-items" type="number" min="1" step="1">
-            </label>
-            <label class="step-extra"><span id="max-gb-label">Maximum size (GB)</span>
-              <input class="step-number-input" id="max-gb" type="number" min="0.000000001" step="any">
-            </label>
+            <fieldset class="step-filter-group" id="library-extra-options" disabled>
+              <legend class="step-desc" id="library-extra-label">Scan all library - Extra options:</legend>
+              <label class="step-extra"><span id="max-items-label">Maximum items</span>
+                <input class="step-number-input" id="max-items" type="number" min="1" step="1">
+              </label>
+              <label class="step-extra"><span id="max-gb-label">Maximum size (GB)</span>
+                <input class="step-number-input" id="max-gb" type="number" min="0.000000001" step="any">
+              </label>
+              <label class="step-extra"><span id="media-type-label">Media type</span>
+                <select class="step-filter-input" id="media-type">
+                  <option value="images" id="media-images">Images</option>
+                  <option value="videos" id="media-videos">Videos</option>
+                  <option value="both" id="media-both" selected>Both</option>
+                </select>
+              </label>
+              <div class="step-extra" role="group" aria-labelledby="date-period-label">
+                <span id="date-period-label">Date period</span>
+                <label><span id="date-from-label">From</span><input class="step-filter-input" id="date-from" type="date" min="0001-01-01" max="9999-12-31"></label>
+                <label><span id="date-to-label">To</span><input class="step-filter-input" id="date-to" type="date" min="0001-01-01" max="9999-12-31"></label>
+              </div>
+            </fieldset>
             <div class="step-desc" id="batch-summary" hidden></div>
           </div>
           <div style="display:flex;flex-direction:column;gap:4px;flex-shrink:0">
@@ -498,7 +520,9 @@ const LANGS = {
     albumsNone: 'No albums found in this Google account.<br><small>Albums are fetched from Google Photos in Chrome.</small>',
     albumFilter: 'Filter albums…', noAlbumMatches: 'No matching albums',
     albumCounts: (shown, total, selected) => `${shown}/${total} shown · ${selected} selected`,
-    autoDownload: 'Download originals after scanning', btnDownloadMissing: 'Download missing',
+    autoDownload: 'Download files automatically for reuploading', btnDownloadMissing: 'Download missing',
+    libraryExtra: 'Scan all library - Extra options:', mediaType: 'Media type', mediaImages: 'Images', mediaVideos: 'Videos', mediaBoth: 'Both',
+    datePeriod: 'Date period', dateFrom: 'From', dateTo: 'To', dateOrder: 'From date must be on or before To date.',
     maxItems: 'Maximum items', maxGB: 'Maximum size (GB)',
     batchSummary: (count, items, gb) => `Active batch: ${count} ready · limits: ${items ?? '—'} items / ${gb ?? '—'} GB`,
     load: 'Load',
@@ -693,7 +717,9 @@ When you click Load, the app asks Chrome to fetch your album list using the same
     albumsNone: 'Альбомы не найдены в этом Google-аккаунте.<br><small>Альбомы загружаются из Google Photos в Chrome.</small>',
     albumFilter: 'Фильтр альбомов…', noAlbumMatches: 'Нет подходящих альбомов',
     albumCounts: (shown, total, selected) => `${shown}/${total} показано · ${selected} выбрано`,
-    autoDownload: 'Скачать оригиналы после сканирования', btnDownloadMissing: 'Скачать недостающие',
+    autoDownload: 'Автоматически скачивать файлы для повторной загрузки', btnDownloadMissing: 'Скачать недостающие',
+    libraryExtra: 'Вся библиотека — дополнительные параметры:', mediaType: 'Тип файлов', mediaImages: 'Изображения', mediaVideos: 'Видео', mediaBoth: 'Оба',
+    datePeriod: 'Период съёмки', dateFrom: 'С', dateTo: 'По', dateOrder: 'Начальная дата должна быть не позже конечной.',
     maxItems: 'Максимум файлов', maxGB: 'Максимальный размер (ГБ)',
     batchSummary: (count, items, gb) => `Текущая партия: ${count} готово · лимиты: ${items ?? '—'} файлов / ${gb ?? '—'} ГБ`,
     load: 'Загрузить',
@@ -888,7 +914,9 @@ ADB нужен только для шагов <b>Удалить + залить</
     albumsNone: '此 Google 帳戶沒有相簿。<br><small>相簿是從 Chrome 裡的 Google 相簿取得。</small>',
     albumFilter: '篩選相簿…', noAlbumMatches: '沒有符合的相簿',
     albumCounts: (shown, total, selected) => `顯示 ${shown}/${total} · 已選 ${selected}`,
-    autoDownload: '掃描後下載原始檔', btnDownloadMissing: '下載缺少的檔案',
+    autoDownload: '自動下載檔案以重新上傳', btnDownloadMissing: '下載缺少的檔案',
+    libraryExtra: '掃描完整相片庫－其他選項：', mediaType: '媒體類型', mediaImages: '圖片', mediaVideos: '影片', mediaBoth: '兩者',
+    datePeriod: '日期範圍', dateFrom: '從', dateTo: '到', dateOrder: '開始日期不得晚於結束日期。',
     maxItems: '項目上限', maxGB: '容量上限 (GB)',
     batchSummary: (count, items, gb) => `目前批次：${count} 個就緒 · 上限：${items ?? '—'} 個 / ${gb ?? '—'} GB`,
     load: '載入',
@@ -1083,7 +1111,9 @@ Pixel 上的 Google 相簿接著會備份這些檔案——而 Pixel 1 有永久
     albumsNone: '此 Google 帐号没有相册。<br><small>相册从 Chrome 中的 Google 相册获取。</small>',
     albumFilter: '筛选相册…', noAlbumMatches: '没有匹配的相册',
     albumCounts: (shown, total, selected) => `显示 ${shown}/${total} · 已选 ${selected}`,
-    autoDownload: '扫描后下载原始文件', btnDownloadMissing: '下载缺少的文件',
+    autoDownload: '自动下载文件以重新上传', btnDownloadMissing: '下载缺少的文件',
+    libraryExtra: '扫描整个照片库－其他选项：', mediaType: '媒体类型', mediaImages: '图片', mediaVideos: '视频', mediaBoth: '两者',
+    datePeriod: '日期范围', dateFrom: '从', dateTo: '到', dateOrder: '开始日期不得晚于结束日期。',
     maxItems: '项目上限', maxGB: '容量上限 (GB)',
     batchSummary: (count, items, gb) => `当前批次：${count} 个就绪 · 上限：${items ?? '—'} 个 / ${gb ?? '—'} GB`,
     load: '加载',
@@ -1278,7 +1308,9 @@ Pixel 上的 Google 相册接着会备份这些文件——而 Pixel 1 有永久
     albumsNone: 'この Google アカウントにアルバムはありません。<br><small>アルバムは Chrome 内の Google フォトから取得します。</small>',
     albumFilter: 'アルバムを絞り込む…', noAlbumMatches: '一致するアルバムがありません',
     albumCounts: (shown, total, selected) => `${shown}/${total} 件表示 · ${selected} 件選択`,
-    autoDownload: 'スキャン後にオリジナルをダウンロード', btnDownloadMissing: '未取得分をダウンロード',
+    autoDownload: '再アップロード用のファイルを自動でダウンロード', btnDownloadMissing: '未取得分をダウンロード',
+    libraryExtra: 'ライブラリ全体をスキャン — 追加オプション：', mediaType: 'メディアの種類', mediaImages: '画像', mediaVideos: '動画', mediaBoth: '両方',
+    datePeriod: '日付範囲', dateFrom: '開始', dateTo: '終了', dateOrder: '開始日は終了日以前にしてください。',
     maxItems: '最大件数', maxGB: '最大サイズ (GB)',
     batchSummary: (count, items, gb) => `現在のバッチ: ${count} 件準備済み · 上限: ${items ?? '—'} 件 / ${gb ?? '—'} GB`,
     load: '読み込み',
@@ -1612,6 +1644,11 @@ function applyLang() {
   setText('chk-auto-download-label', t('autoDownload'));
   setText('max-items-label', t('maxItems'));
   setText('max-gb-label', t('maxGB'));
+  for (const [id, key] of Object.entries({
+    'library-extra-label': 'libraryExtra', 'media-type-label': 'mediaType', 'media-images': 'mediaImages',
+    'media-videos': 'mediaVideos', 'media-both': 'mediaBoth', 'date-period-label': 'datePeriod',
+    'date-from-label': 'dateFrom', 'date-to-label': 'dateTo',
+  })) setText(id, t(key));
   const filter = document.getElementById('albumFilter');
   filter.placeholder = t('albumFilter');
   filter.setAttribute('aria-label', t('albumFilter'));
@@ -1802,6 +1839,12 @@ async function refreshStatus() {
 
 function updateStats(s) {
   if (!s) return;
+  if (s.filters && JSON.stringify(s.filters) !== JSON.stringify(manifestStats.filters)) {
+    document.getElementById('chk-scan-all').checked = true;
+    document.getElementById('media-type').value = s.filters.mediaType;
+    document.getElementById('date-from').value = s.filters.dateFrom;
+    document.getElementById('date-to').value = s.filters.dateTo;
+  }
   manifestStats = s;
   const set = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val ?? '—'; };
   set('sTotal', s.total);
@@ -1898,8 +1941,11 @@ function updateButtonStates() {
   setBtn('btn-match', !s.batch && (s.quota ?? 0) > 0);
   setBtn('btn-download-missing', (scanAll || sel.length > 0) && ((s.quota ?? 0) > 0 || !!s.batch) && !(s.batch && (s.trashed || s.pendingPush)));
   setBtn('chk-auto-download', scanAll || sel.length > 0);
+  setBtn('chk-scan-all', !(s.batch && s.filters));
+  setBtn('library-extra-options', scanAll);
+  for (const id of ['media-type', 'date-from', 'date-to']) setBtn(id, scanAll && !s.batch);
   for (const [id, value] of [['max-items', s.batch?.maxItems], ['max-gb', s.batch?.maxBytes == null ? null : s.batch.maxBytes / 1e9]]) {
-    setBtn(id, !s.batch);
+    setBtn(id, scanAll && !s.batch);
     if (s.batch) document.getElementById(id).value = value ?? '';
   }
   const stopDownload = document.getElementById('btn-stop-download');
@@ -2047,9 +2093,10 @@ async function runScanFull() {
   const ids = getSelectedAlbumIds();
   if (!scanAll && !ids.length) return;
   const downloadOriginals = document.getElementById('chk-auto-download').checked;
-  const limits = downloadOriginals ? downloadLimits() : {};
-  if (!limits) return;
-  const r = await post('/api/scan-full', { ...(scanAll ? {} : { albumIds: ids }), downloadOriginals, limits });
+  const limits = scanAll && downloadOriginals ? downloadLimits() : {};
+  const filters = scanAll ? libraryFilters() : {};
+  if (!limits || !filters) return;
+  const r = await post('/api/scan-full', { ...(scanAll ? {} : { albumIds: ids }), downloadOriginals, limits, filters });
   if (r.error) appendLog(`Error: ${r.error}`, 'error');
 }
 
@@ -2057,9 +2104,10 @@ async function downloadSelectedAlbums() {
   const albumIds = getSelectedAlbumIds();
   const scanAll = document.getElementById('chk-scan-all').checked;
   if (currentOp || (!scanAll && !albumIds.length)) return;
-  const limits = downloadLimits();
-  if (!limits) return;
-  const r = await post('/api/download-albums', { albumIds, scanAll, limits });
+  const limits = scanAll ? downloadLimits() : {};
+  const filters = scanAll ? libraryFilters() : {};
+  if (!limits || !filters) return;
+  const r = await post('/api/download-albums', { albumIds, scanAll, limits, filters });
   if (r.error) appendLog(`Error: ${r.error}`, 'error');
 }
 
@@ -2072,6 +2120,17 @@ function downloadLimits() {
     if (field.value !== '') limits[key] = field.valueAsNumber;
   }
   return limits;
+}
+
+function libraryFilters() {
+  const from = document.getElementById('date-from');
+  const to = document.getElementById('date-to');
+  if (!from.reportValidity() || !to.reportValidity()) return null;
+  if (from.value && to.value && from.value > to.value) {
+    appendLog(t('dateOrder'), 'error');
+    return null;
+  }
+  return { mediaType: document.getElementById('media-type').value, dateFrom: from.value, dateTo: to.value };
 }
 
 async function stopAlbumDownload() {
@@ -2220,21 +2279,27 @@ function clearLog() { document.getElementById('logOutput').innerHTML = ''; }
 
 let _viewerItems = [];
 
+function viewerScope({ manifest = [], stats = {} }) {
+  if (stats.batch) return manifest.filter(i => i.downloadBatch);
+  if (stats.filters) return manifest.filter(i => i.inScanFilter);
+  return manifest;
+}
+
 async function showScannedItems() {
   const r = await fetch(`${API}/api/manifest`).then(r => r.json());
-  const items = (r.manifest || []).filter(i => i.consumesQuota);
+  const items = viewerScope(r).filter(i => i.consumesQuota);
   openViewer(t('viewerScannedTitle'), items);
 }
 
 async function showUnmatchedItems() {
   const r = await fetch(`${API}/api/manifest`).then(r => r.json());
-  const items = (r.manifest || []).filter(i => i.consumesQuota && !i.downloaded);
+  const items = viewerScope(r).filter(i => i.consumesQuota && !i.downloaded);
   openViewer(t('viewerUnmatchedTitle'), items);
 }
 
 async function showUnverifiedItems() {
   const r = await fetch(`${API}/api/manifest`).then(r => r.json());
-  const items = (r.manifest || []).filter(i => i.reuploadComplete && !i.verified);
+  const items = viewerScope(r).filter(i => i.reuploadComplete && !i.verified);
   openViewer(t('viewerUnverifiedTitle'), items);
 }
 

@@ -3,7 +3,8 @@ import { getTokens, callRpc, enumerateAll, enumerateAlbumCached, batchQuotaInfo,
 import { readManifest, writeManifest } from '../lib/manifest.mjs';
 import { log, opStart, opEnd } from '../lib/sse.mjs';
 import { downloadMissingItems, validAlbumIds } from './downloadStep.mjs';
-import { readBatchLimits } from '../lib/batch.mjs';
+import { activeBatchPlan, migrationItems, needsRecovery, readBatchLimits, scanFilterPlan } from '../lib/batch.mjs';
+import { hasScanFilters, matchesCaptureDate, matchesMediaType, readScanFilters } from '../lib/scanFilters.mjs';
 
 async function enumerateLibrary(cdp, tokens) {
   const items = [];
@@ -231,35 +232,60 @@ async function enrichDedupKeys(cdp, tokens, manifest) {
   return enriched;
 }
 
-export async function scanFullStep({ albumIds, downloadOriginals = false, limits } = {}) {
+export async function scanFullStep({ albumIds, downloadOriginals = false, limits, filters } = {}) {
   clearAlbumsCache(); // fresh fetch on every explicit scan
   const scanAll = !albumIds?.length;
   opStart('scan-full');
   let cdp;
   try {
+    const scanFilters = readScanFilters(scanAll ? filters : undefined);
+    const filtered = hasScanFilters(scanFilters);
     if (downloadOriginals) {
       if (!scanAll && !validAlbumIds(albumIds)) throw new Error('Select valid albums or scan the whole library');
       readBatchLimits(limits);
     }
     cdp = await connectCdp();
     const tokens = await getTokens(cdp);
+    const manifest = readManifest();
+    const filterPlan = scanFilterPlan(manifest);
+    const batch = activeBatchPlan(manifest);
+    const sameFilters = scanAll && filterPlan && filterPlan.path === tokens.path &&
+      JSON.stringify(filterPlan.filters) === JSON.stringify(scanFilters);
+    if ((batch && (filtered || filterPlan) && !sameFilters) ||
+        ((filtered || filterPlan) && !sameFilters && manifest.some(needsRecovery))) {
+      throw new Error('Finish and reset the current migration before changing the scan filters');
+    }
     log(`Scanning... (account: ${tokens.path})`);
 
     const { rawItems, albumToKeys, albumToForeignKeys = new Map(), albumSharedMap = new Map(), albumTitleMap, archivedKeys = new Set(), archiveScanned = false } = scanAll
       ? await enumerateLibrary(cdp, tokens)
       : await enumerateSelectedAlbums(cdp, tokens, albumIds);
 
-    const uniqueItems = deduplicateItems(rawItems);
+    const uniqueItems = deduplicateItems(rawItems.filter(i => matchesCaptureDate(i, scanFilters)));
     log(`${uniqueItems.length} unique items. Checking quota...`);
 
     const dedupMap = buildDedupMap(uniqueItems);
     const mediaKeys = uniqueItems.map(i => i?.[0]).filter(Boolean);
-    const quotaInfos = await batchQuotaInfo(cdp, tokens, mediaKeys);
+    const timeline = new Map(uniqueItems.map(i => [i[0], i]));
+    const quotaInfos = (await batchQuotaInfo(cdp, tokens, mediaKeys)).filter(qi =>
+      matchesMediaType(timeline.get(qi?.[0]), qi?.[2] ?? '', scanFilters));
 
-    const manifest = readManifest();
     const existingKeys = new Set(manifest.map(m => m.dedupKey || m.mediaKey));
     const newEntries = buildQuotaManifestEntries(quotaInfos, existingKeys, dedupMap, albumToKeys, albumTitleMap, archivedKeys, archiveScanned, albumToForeignKeys, albumSharedMap);
     manifest.push(...newEntries);
+
+    const matchingQuota = quotaInfos.filter(qi => qi?.[30]?.[0] === 1);
+    const matchingIds = new Set(matchingQuota.map(qi => dedupMap.get(qi[0]) || qi[0]));
+    const matchingMediaKeys = new Set(matchingQuota.map(qi => qi[0]));
+    if (filtered || filterPlan) {
+      for (const item of manifest) {
+        delete item.scanFilterPlan;
+        if (filtered && (matchingMediaKeys.has(item.mediaKey) || matchingIds.has(item.dedupKey || item.mediaKey) ||
+            (sameFilters && item.inScanFilter && needsRecovery(item)))) item.inScanFilter = true;
+        else delete item.inScanFilter;
+      }
+      if (filtered && manifest.length) manifest[0].scanFilterPlan = { path: tokens.path, filters: scanFilters };
+    }
 
     if (archivedKeys.size) {
       for (const item of manifest) {
@@ -276,8 +302,9 @@ export async function scanFullStep({ albumIds, downloadOriginals = false, limits
     await enrichDedupKeys(cdp, tokens, manifest);
     await saveAlbumMemberships(cdp, manifest, albumIds);
 
-    const download = downloadOriginals ? await downloadMissingItems(cdp, tokens, manifest, rawItems, { albumIds, limits }) : null;
-    const totalQuota = manifest.filter(i => i.consumesQuota).length;
+    const download = downloadOriginals ? await downloadMissingItems(cdp, tokens, manifest, filtered
+      ? uniqueItems.filter(i => matchingMediaKeys.has(i[0])) : rawItems, { albumIds, limits, filters: scanFilters }) : null;
+    const totalQuota = migrationItems(manifest).filter(i => i.consumesQuota).length;
     const summary = `Scan complete. ${totalQuota} quota items found.${download ? ` ${download.summary}` : ''}`;
     const ok = download?.ok ?? true;
     opEnd('scan-full', ok, summary);

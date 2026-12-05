@@ -18,7 +18,12 @@ export function activeBatchPlan(manifest) {
 }
 
 export function migrationItems(manifest) {
-  return activeBatchPlan(manifest) ? activeBatchItems(manifest) : manifest;
+  if (activeBatchPlan(manifest)) return activeBatchItems(manifest);
+  return scanFilterPlan(manifest) ? manifest.filter(i => i.inScanFilter) : manifest;
+}
+
+export function scanFilterPlan(manifest) {
+  return manifest.find(i => i.scanFilterPlan)?.scanFilterPlan;
 }
 
 export function needsRecovery(item) {
