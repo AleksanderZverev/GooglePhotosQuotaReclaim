@@ -3,6 +3,7 @@ import { getTokens, callRpc, enumerateAll, enumerateAlbumCached, batchQuotaInfo,
 import { readManifest, writeManifest } from '../lib/manifest.mjs';
 import { log, opStart, opEnd } from '../lib/sse.mjs';
 import { downloadMissingItems, validAlbumIds } from './downloadStep.mjs';
+import { readBatchLimits } from '../lib/batch.mjs';
 
 async function enumerateLibrary(cdp, tokens) {
   const items = [];
@@ -230,13 +231,16 @@ async function enrichDedupKeys(cdp, tokens, manifest) {
   return enriched;
 }
 
-export async function scanFullStep({ albumIds, downloadOriginals = false } = {}) {
+export async function scanFullStep({ albumIds, downloadOriginals = false, limits } = {}) {
   clearAlbumsCache(); // fresh fetch on every explicit scan
   const scanAll = !albumIds?.length;
   opStart('scan-full');
   let cdp;
   try {
-    if (downloadOriginals && !validAlbumIds(albumIds)) throw new Error('Automatic download requires selected albums');
+    if (downloadOriginals) {
+      if (!scanAll && !validAlbumIds(albumIds)) throw new Error('Select valid albums or scan the whole library');
+      readBatchLimits(limits);
+    }
     cdp = await connectCdp();
     const tokens = await getTokens(cdp);
     log(`Scanning... (account: ${tokens.path})`);
@@ -272,7 +276,7 @@ export async function scanFullStep({ albumIds, downloadOriginals = false } = {})
     await enrichDedupKeys(cdp, tokens, manifest);
     await saveAlbumMemberships(cdp, manifest, albumIds);
 
-    const download = downloadOriginals ? await downloadMissingItems(cdp, tokens, manifest, rawItems) : null;
+    const download = downloadOriginals ? await downloadMissingItems(cdp, tokens, manifest, rawItems, { albumIds, limits }) : null;
     const totalQuota = manifest.filter(i => i.consumesQuota).length;
     const summary = `Scan complete. ${totalQuota} quota items found.${download ? ` ${download.summary}` : ''}`;
     const ok = download?.ok ?? true;

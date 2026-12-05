@@ -3,6 +3,7 @@ import path from 'path';
 import { connectCdp } from '../lib/cdp.mjs';
 import { getTokens, enumerateAll, batchQuotaInfo } from '../lib/rpc.mjs';
 import { readManifest, writeManifest } from '../lib/manifest.mjs';
+import { migrationItems } from '../lib/batch.mjs';
 import { adb, adbAsync, checkAdb, safeName, pixelMediaPath, scanPixelMedia, shellQuote } from '../lib/adb.mjs';
 import { log, opStart, opEnd } from '../lib/sse.mjs';
 import { stripExifThumbnail } from './trashReuploadStep.mjs';
@@ -14,7 +15,7 @@ export async function cleanupPixelStep() {
     if (!checkAdb()) throw new Error('No ADB device connected');
     const manifest = readManifest();
     const pushed = manifest.filter(i => i.pushedAs);
-    const names = [...new Set(pushed.filter(i => i.reuploadComplete && i.verified === true && !i.pixelCleanedAt).map(i => i.pushedAs))]
+    const names = [...new Set(migrationItems(manifest).filter(i => i.pushedAs && i.reuploadComplete && i.verified === true && !i.pixelCleanedAt).map(i => i.pushedAs))]
       .filter(name => !pushed.some(i => i.pushedAs === name && (!i.reuploadComplete || i.verified !== true)));
     // Validate every name before deleting anything. Never expand a wildcard on the phone.
     const files = names.map(name => ({ name, remote: pixelMediaPath(name) }));

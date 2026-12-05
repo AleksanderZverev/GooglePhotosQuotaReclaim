@@ -16,6 +16,7 @@ cd Gui && node server.mjs
 - Album retries track `albums[].restored`; cleanup only deletes verified manifest-tracked `pushedAs` files and records `pixelCleanedAt`.
 - ADB uses a dedicated port (`GPHOTOS_ADB_SERVER_PORT`, default 5038); async commands are queued and polling uses cached status during transfers. Do not add a direct unscoped ADB invocation.
 - Persist `trashedAt` before ADB push. On transfer failure stop taking new items; retries skip cloud deletion. Repush only handles incomplete transfers; `pendingPush` exposes them even when zero uploads succeeded.
+- Bounded downloads persist `batchPlan` and mark members with `downloadBatch`. Use `migrationItems()` for downstream operations. Reset blocks unfinished recovery and deletes only tracked automatic download files.
 
 - **Деструктивный шаг необратим.** `opTrashReupload` удаляет фото из облака до того как Pixel сделает бэкап. Перед запуском: все файлы должны быть в `downloads/`, у всех должен быть `dedupKey`.
 - **Одна операция одновременно.** `currentOp` — модульная переменная. Все POST `/api/*` возвращают `409` если занято. Не добавляй параллельный запуск.

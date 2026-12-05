@@ -1,6 +1,7 @@
 import { connectCdp } from '../lib/cdp.mjs';
 import { getTokens, archivePhoto } from '../lib/rpc.mjs';
 import { readManifest, writeManifest } from '../lib/manifest.mjs';
+import { migrationItems } from '../lib/batch.mjs';
 import { log, opStart, opEnd } from '../lib/sse.mjs';
 
 const RESTORE_BATCH = 50;
@@ -89,10 +90,11 @@ export async function restoreAlbumsStep() {
   const cdp = await connectCdp();
   try {
     const manifest = readManifest();
+    const batchItems = migrationItems(manifest);
     const tokens = await getTokens(cdp);
 
     // --- Part 1: Restore album memberships ---
-    const albumItems = manifest.filter(i => i.verified && i.newMediaKey && i.albums?.some(a => !a.isOtherOwner) && !i.albumsRestored);
+    const albumItems = batchItems.filter(i => i.verified && i.newMediaKey && i.albums?.some(a => !a.isOtherOwner) && !i.albumsRestored);
     let totalRestored = 0;
     if (albumItems.length) {
       log(`Restoring ${albumItems.length} items into albums...`);
@@ -119,7 +121,7 @@ export async function restoreAlbumsStep() {
     }
 
     // --- Part 2: Re-archive photos that were originally archived ---
-    const toArchive = manifest.filter(i => i.verified && i.newMediaKey && i.isArchived && !i.archivedRestored);
+    const toArchive = batchItems.filter(i => i.verified && i.newMediaKey && i.isArchived && !i.archivedRestored);
     let archivedCount = 0;
     if (toArchive.length) {
       log(`Re-archiving ${toArchive.length} items...`);

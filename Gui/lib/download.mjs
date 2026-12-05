@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import { createWriteStream } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { Readable } from 'node:stream';
+import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { callRpc } from './rpc.mjs';
 
@@ -57,7 +57,9 @@ async function fetchMedia(cdp, url, fetchFile, signal) {
   throw new Error('Too many redirects while downloading media');
 }
 
-export async function downloadOriginal(cdp, tokens, item, downloadsDir, fetchFile = fetch) {
+export class DownloadBudgetError extends Error {}
+
+export async function downloadOriginal(cdp, tokens, item, downloadsDir, fetchFile = fetch, maxBytes = Infinity) {
   const prefix = tokens.path.match(/^\/u\/\d+/)?.[0] || '';
   const payload = await callRpc(cdp, 'pLFTfd', [[item.mediaKey], [1]], tokens,
     { sourcePath: `${prefix}/photo/${encodeURIComponent(item.mediaKey)}` });
@@ -75,11 +77,21 @@ export async function downloadOriginal(cdp, tokens, item, downloadsDir, fetchFil
   try {
     const signal = AbortSignal.timeout(30 * 60 * 1000);
     const response = await fetchMedia(cdp, url, fetchFile, signal);
-    await pipeline(Readable.fromWeb(response.body), createWriteStream(partial, { flags: 'wx' }), { signal });
-    const { size } = await fs.stat(partial);
     const length = response.headers.get('content-length');
     const encoding = response.headers.get('content-encoding');
-    if (size === 0 || (length !== null && (!encoding || encoding === 'identity') && size !== Number(length))) {
+    const expected = length !== null && (!encoding || encoding === 'identity') ? Number(length) : null;
+    if (expected !== null && expected > maxBytes) {
+      await response.body.cancel();
+      throw new DownloadBudgetError('Original exceeds the remaining download budget');
+    }
+    let size = 0;
+    const limit = new Transform({ transform(chunk, _, callback) {
+      size += chunk.length;
+      if (size > maxBytes) callback(new DownloadBudgetError('Original exceeds the remaining download budget'));
+      else callback(null, chunk);
+    } });
+    await pipeline(Readable.fromWeb(response.body), limit, createWriteStream(partial, { flags: 'wx' }), { signal });
+    if (size === 0 || (expected !== null && size !== expected)) {
       throw new Error('Downloaded file is empty or incomplete');
     }
     await fs.rename(partial, dest);

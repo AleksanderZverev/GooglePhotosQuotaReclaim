@@ -60,7 +60,7 @@ Messages such as `adb server version (40) doesn't match this client (41)` follow
 ## How it works
 
 1. **Scan & Prepare** — select albums in the sidebar (or enable *Scan all library*) to find all photos that consume quota; the app also detects which ones are archived and saves album memberships
-2. **Get originals** — enable **Download originals from selected albums after scanning** in step 2, or click **Download missing** in step 3 after a scan. The app downloads quota-consuming photos and videos in the selected albums to `downloads/automatic/` and links them to the manifest by media ID. **Match** is only needed for manually downloaded files placed directly in `downloads/`.
+2. **Get originals** — enable **Download originals after scanning** in step 2, or click **Download missing** in step 3 after a scan. The app downloads quota-consuming photos and videos from the scan scope to `downloads/automatic/` and links them to the manifest by media ID. **Match** is only needed for manually downloaded files placed directly in `downloads/`.
 3. **Trash + Reupload** — deletes photos from Google Photos cloud and pushes them to the Pixel via USB *(irreversible step)*
 4. **Wait for backup** — Google Photos on the Pixel backs up the files at the quality configured on the phone: Original quality for Pixel 1, **Storage Saver for Pixel 4 XL**
 5. **Verify** — confirms that each matched replacement is quota-free, at either Original quality or Storage Saver; use the View button to see which ones are still pending
@@ -80,7 +80,16 @@ Messages such as `adb server version (40) doesn't match this client (41)` follow
 
 Storage Saver can recompress photos, resize photos above 16 MP, and reduce videos above 1080p to 1080p. This trial assumes dates/GPS are embedded in the originals. Google Photos-only manual edits and estimated locations are not restored by this workflow. For Takeout sidecar preparation, evaluate [GooglePhotosTakeoutHelper Neo](https://github.com/Xentraxx/GooglePhotosTakeoutHelper_Neo) with ExifTool separately.
 
-Automatic downloads work with selected albums, not **Scan all library**. A file in several selected albums downloads once. Use **Stop** to finish the current file and stop before the next, or **Download missing** to retry skipped or failed files. Automatic filenames have unique prefixes to avoid collisions on disk and on the Pixel; the original filenames are retained in the manifest. The app downloads the media without merging Takeout sidecars.
+A file in several selected albums downloads once. Use **Stop** to finish the current file and stop before the next, or **Download missing** to retry failed files. Automatic filenames have unique prefixes to avoid collisions on disk and on the Pixel; the original filenames are retained in the manifest. The app downloads the media without merging Takeout sidecars.
+
+## Process a large library in batches
+
+1. Check **Scan all library** and **Download originals after scanning**. Set **Maximum items**, **Maximum size (GB)**, or both. For example, `500` items and `10` GB prepares at most 500 files using at most 10 billion bytes of original media. Leave both blank only if you want unlimited downloads.
+2. Click **Scan**. The app still scans the entire library and archive. Only quota-consuming originals that fit the batch are downloaded. Files too large for the remaining budget are deferred so smaller ones can fit. Leave disk headroom for existing files, manifest writes, and temporary files used for Pixel transfer.
+3. Before pushing, use **Download missing** with the same account and scan scope to retry a partial batch. The limits are saved in the manifest and count files already prepared for that batch. The pipeline uses only the active batch, even if other files were matched earlier.
+4. Run **Trash & Push**, wait for the Pixel backup, then **Verify** and **Restore Albums & Archives**. Check the results and run **Cleanup Pixel** while the manifest still tracks the files on the phone.
+5. Click **Reset** to release PC space. Reset deletes the manifest and its tracked automatic downloads, preserves manually placed files, and is blocked if any already-trashed items still need verification or restoration. Keep separate backups of any originals you want to retain at full quality.
+6. Scan again with the same or new limits. Quota-free replacements from completed batches are excluded by the new quota scan. An original larger than your entire GB limit needs a separate batch with a higher limit.
 
 ## Development checks
 

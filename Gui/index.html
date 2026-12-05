@@ -304,8 +304,15 @@ button.small { padding: 4px 12px; font-size: 12px; }
             </label>
             <label class="step-extra">
               <input type="checkbox" class="custom-chk" id="chk-auto-download" disabled>
-              <span id="chk-auto-download-label">Download originals from selected albums after scanning</span>
+              <span id="chk-auto-download-label">Download originals after scanning</span>
             </label>
+            <label class="step-extra"><span id="max-items-label">Maximum items</span>
+              <input id="max-items" type="number" min="1" step="1" style="width:85px">
+            </label>
+            <label class="step-extra"><span id="max-gb-label">Maximum size (GB)</span>
+              <input id="max-gb" type="number" min="0.000000001" step="any" style="width:85px">
+            </label>
+            <div class="step-desc" id="batch-summary" hidden></div>
           </div>
           <div style="display:flex;flex-direction:column;gap:4px;flex-shrink:0">
             <button class="small primary step-btn" id="btn-scan-full" onclick="runScanFull()" disabled>Scan</button>
@@ -489,7 +496,9 @@ const LANGS = {
     albumsNone: 'No albums found in this Google account.<br><small>Albums are fetched from Google Photos in Chrome.</small>',
     albumFilter: 'Filter albums…', noAlbumMatches: 'No matching albums',
     albumCounts: (shown, total, selected) => `${shown}/${total} shown · ${selected} selected`,
-    autoDownload: 'Download originals from selected albums after scanning', btnDownloadMissing: 'Download missing',
+    autoDownload: 'Download originals after scanning', btnDownloadMissing: 'Download missing',
+    maxItems: 'Maximum items', maxGB: 'Maximum size (GB)',
+    batchSummary: (count, items, gb) => `Active batch: ${count} ready · limits: ${items ?? '—'} items / ${gb ?? '—'} GB`,
     load: 'Load',
     reload: 'Reload',
     all: 'Select all',
@@ -655,7 +664,7 @@ When you click Load, the app asks Chrome to fetch your album list using the same
     profileDeleted: (p) => `Profile deleted: ${p}`,
     profileDeleteFailed: (e) => `Delete failed: ${e}`,
     manifestReset: 'Manifest reset.',
-    confirmReset: 'Delete manifest.json and reset all step states?\n\nDownloaded files will NOT be deleted.',
+    confirmReset: 'Reset this migration and delete its tracked automatic downloads? Manually added files will be kept. Reset is blocked while trashed items still need verification or restoration.',
     confirmDeleteProfile: (label, dir) => `Delete Chrome profile${label}?\n${dir}\n\nMake sure Chrome is closed.`,
     gotIt: 'Got it',
     lblConcurrency: 'Parallel streams:',
@@ -680,7 +689,9 @@ When you click Load, the app asks Chrome to fetch your album list using the same
     albumsNone: 'Альбомы не найдены в этом Google-аккаунте.<br><small>Альбомы загружаются из Google Photos в Chrome.</small>',
     albumFilter: 'Фильтр альбомов…', noAlbumMatches: 'Нет подходящих альбомов',
     albumCounts: (shown, total, selected) => `${shown}/${total} показано · ${selected} выбрано`,
-    autoDownload: 'Скачать оригиналы из выбранных альбомов после сканирования', btnDownloadMissing: 'Скачать недостающие',
+    autoDownload: 'Скачать оригиналы после сканирования', btnDownloadMissing: 'Скачать недостающие',
+    maxItems: 'Максимум файлов', maxGB: 'Максимальный размер (ГБ)',
+    batchSummary: (count, items, gb) => `Текущая партия: ${count} готово · лимиты: ${items ?? '—'} файлов / ${gb ?? '—'} ГБ`,
     load: 'Загрузить',
     reload: 'Обновить',
     all: 'Выбрать все',
@@ -846,7 +857,7 @@ ADB нужен только для шагов <b>Удалить + залить</
     profileDeleted: (p) => `Профиль удалён: ${p}`,
     profileDeleteFailed: (e) => `Ошибка удаления: ${e}`,
     manifestReset: 'Манифест сброшен.',
-    confirmReset: 'Удалить manifest.json и сбросить все шаги?\n\nСкачанные файлы удалены не будут.',
+    confirmReset: 'Сбросить миграцию и удалить файлы, автоматически скачанные в этой задаче? Файлы, добавленные вручную, сохранятся. Сброс недоступен до проверки и восстановления удалённых элементов.',
     confirmDeleteProfile: (label, dir) => `Удалить профиль Chrome${label}?\n${dir}\n\nУбедись, что Chrome закрыт.`,
     gotIt: 'Понял',
     lblConcurrency: 'Параллельных потоков:',
@@ -871,7 +882,9 @@ ADB нужен только для шагов <b>Удалить + залить</
     albumsNone: '此 Google 帳戶沒有相簿。<br><small>相簿是從 Chrome 裡的 Google 相簿取得。</small>',
     albumFilter: '篩選相簿…', noAlbumMatches: '沒有符合的相簿',
     albumCounts: (shown, total, selected) => `顯示 ${shown}/${total} · 已選 ${selected}`,
-    autoDownload: '掃描後下載所選相簿的原始檔', btnDownloadMissing: '下載缺少的檔案',
+    autoDownload: '掃描後下載原始檔', btnDownloadMissing: '下載缺少的檔案',
+    maxItems: '項目上限', maxGB: '容量上限 (GB)',
+    batchSummary: (count, items, gb) => `目前批次：${count} 個就緒 · 上限：${items ?? '—'} 個 / ${gb ?? '—'} GB`,
     load: '載入',
     reload: '重新載入',
     all: '全選',
@@ -1037,7 +1050,7 @@ Pixel 上的 Google 相簿接著會備份這些檔案——而 Pixel 1 有永久
     profileDeleted: (p) => `已刪除設定檔：${p}`,
     profileDeleteFailed: (e) => `刪除失敗：${e}`,
     manifestReset: '清單已重設。',
-    confirmReset: '要刪除 manifest.json 並重設所有步驟狀態嗎？\n\n已下載的檔案不會被刪除。',
+    confirmReset: '要重設遷移並刪除這次記錄的自動下載檔案嗎？手動加入的檔案會保留。移至垃圾桶的項目必須完成驗證與還原後才能重設。',
     confirmDeleteProfile: (label, dir) => `要刪除 Chrome 設定檔${label}嗎？\n${dir}\n\n請先關閉 Chrome。`,
     gotIt: '知道了',
     lblConcurrency: '平行串流數：',
@@ -1062,7 +1075,9 @@ Pixel 上的 Google 相簿接著會備份這些檔案——而 Pixel 1 有永久
     albumsNone: '此 Google 帐号没有相册。<br><small>相册从 Chrome 中的 Google 相册获取。</small>',
     albumFilter: '筛选相册…', noAlbumMatches: '没有匹配的相册',
     albumCounts: (shown, total, selected) => `显示 ${shown}/${total} · 已选 ${selected}`,
-    autoDownload: '扫描后下载所选相册的原始文件', btnDownloadMissing: '下载缺少的文件',
+    autoDownload: '扫描后下载原始文件', btnDownloadMissing: '下载缺少的文件',
+    maxItems: '项目上限', maxGB: '容量上限 (GB)',
+    batchSummary: (count, items, gb) => `当前批次：${count} 个就绪 · 上限：${items ?? '—'} 个 / ${gb ?? '—'} GB`,
     load: '加载',
     reload: '重新加载',
     all: '全选',
@@ -1228,7 +1243,7 @@ Pixel 上的 Google 相册接着会备份这些文件——而 Pixel 1 有永久
     profileDeleted: (p) => `已删除配置文件：${p}`,
     profileDeleteFailed: (e) => `删除失败：${e}`,
     manifestReset: '清单已重置。',
-    confirmReset: '要删除 manifest.json 并重置所有步骤状态吗？\n\n已下载的文件不会被删除。',
+    confirmReset: '要重置迁移并删除本次记录的自动下载文件吗？手动添加的文件会保留。移入回收站的项目必须完成验证和恢复后才能重置。',
     confirmDeleteProfile: (label, dir) => `要删除 Chrome 配置文件${label}吗？\n${dir}\n\n请先关闭 Chrome。`,
     gotIt: '知道了',
     lblConcurrency: '并行流数：',
@@ -1253,7 +1268,9 @@ Pixel 上的 Google 相册接着会备份这些文件——而 Pixel 1 有永久
     albumsNone: 'この Google アカウントにアルバムはありません。<br><small>アルバムは Chrome 内の Google フォトから取得します。</small>',
     albumFilter: 'アルバムを絞り込む…', noAlbumMatches: '一致するアルバムがありません',
     albumCounts: (shown, total, selected) => `${shown}/${total} 件表示 · ${selected} 件選択`,
-    autoDownload: 'スキャン後に選択したアルバムのオリジナルをダウンロード', btnDownloadMissing: '未取得分をダウンロード',
+    autoDownload: 'スキャン後にオリジナルをダウンロード', btnDownloadMissing: '未取得分をダウンロード',
+    maxItems: '最大件数', maxGB: '最大サイズ (GB)',
+    batchSummary: (count, items, gb) => `現在のバッチ: ${count} 件準備済み · 上限: ${items ?? '—'} 件 / ${gb ?? '—'} GB`,
     load: '読み込み',
     reload: '再読み込み',
     all: 'すべて選択',
@@ -1419,7 +1436,7 @@ ADB が必要なのは <b>ゴミ箱へ移動して再アップロード</b> と 
     profileDeleted: (p) => `プロファイルを削除しました：${p}`,
     profileDeleteFailed: (e) => `削除に失敗：${e}`,
     manifestReset: 'マニフェストをリセットしました。',
-    confirmReset: 'manifest.json を削除し、すべてのステップ状態をリセットしますか？\n\nダウンロード済みファイルは削除されません。',
+    confirmReset: '移行をリセットして、記録された自動ダウンロードを削除しますか？手動で追加したファイルは保持されます。ゴミ箱に移動した項目の検証と復元が完了するまでリセットできません。',
     confirmDeleteProfile: (label, dir) => `Chrome プロファイル${label}を削除しますか？\n${dir}\n\nChrome を閉じてから実行してください。`,
     gotIt: '了解',
     lblConcurrency: '並列ストリーム：',
@@ -1581,6 +1598,8 @@ function applyLang() {
   setText('btn-download-missing', t('btnDownloadMissing'));
   setText('btn-stop-download', t('btnStop'));
   setText('chk-auto-download-label', t('autoDownload'));
+  setText('max-items-label', t('maxItems'));
+  setText('max-gb-label', t('maxGB'));
   const filter = document.getElementById('albumFilter');
   filter.placeholder = t('albumFilter');
   filter.setAttribute('aria-label', t('albumFilter'));
@@ -1808,6 +1827,9 @@ function updateStepDoneFromStats(s) {
 }
 
 function updateStepStats(s) {
+  const batchSummary = document.getElementById('batch-summary');
+  batchSummary.hidden = !s.batch;
+  if (s.batch) batchSummary.textContent = t('batchSummary', s.downloaded, s.batch.maxItems, s.batch.maxBytes == null ? null : s.batch.maxBytes / 1e9);
   const setStat = (id, text, cls = '') => {
     const el = document.getElementById(id);
     if (!el) return;
@@ -1860,12 +1882,16 @@ function updateButtonStates() {
 
   setBtn('btn-scan-full', scanAll || sel.length > 0);
   setBtn('btn-view-scanned', (s.quota ?? 0) > 0);
-  setBtn('btn-match', (s.quota ?? 0) > 0);
-  setBtn('btn-download-missing', sel.length > 0 && (s.quota ?? 0) > 0);
-  setBtn('chk-auto-download', !scanAll && sel.length > 0);
+  setBtn('btn-match', !s.batch && (s.quota ?? 0) > 0);
+  setBtn('btn-download-missing', (scanAll || sel.length > 0) && ((s.quota ?? 0) > 0 || !!s.batch) && !(s.batch && (s.trashed || s.pendingPush)));
+  setBtn('chk-auto-download', scanAll || sel.length > 0);
+  for (const [id, value] of [['max-items', s.batch?.maxItems], ['max-gb', s.batch?.maxBytes == null ? null : s.batch.maxBytes / 1e9]]) {
+    setBtn(id, !s.batch);
+    if (s.batch) document.getElementById(id).value = value ?? '';
+  }
   const stopDownload = document.getElementById('btn-stop-download');
   stopDownload.hidden = currentOp !== 'download-albums' &&
-    !(currentOp === 'scan-full' && !scanAll && document.getElementById('chk-auto-download').checked);
+    !(currentOp === 'scan-full' && document.getElementById('chk-auto-download').checked);
   if (stopDownload.hidden) stopDownload.disabled = false;
   setBtn('btn-view-unmatched', (s.quota ?? 0) > 0);
   setBtn('btn-trash-reupload', (s.downloaded ?? 0) > 0);
@@ -2007,15 +2033,32 @@ async function runScanFull() {
   const scanAll = document.getElementById('chk-scan-all').checked;
   const ids = getSelectedAlbumIds();
   if (!scanAll && !ids.length) return;
-  const r = await post('/api/scan-full', scanAll ? {} : { albumIds: ids, downloadOriginals: document.getElementById('chk-auto-download').checked });
+  const downloadOriginals = document.getElementById('chk-auto-download').checked;
+  const limits = downloadOriginals ? downloadLimits() : {};
+  if (!limits) return;
+  const r = await post('/api/scan-full', { ...(scanAll ? {} : { albumIds: ids }), downloadOriginals, limits });
   if (r.error) appendLog(`Error: ${r.error}`, 'error');
 }
 
 async function downloadSelectedAlbums() {
   const albumIds = getSelectedAlbumIds();
-  if (currentOp || !albumIds.length) return;
-  const r = await post('/api/download-albums', { albumIds });
+  const scanAll = document.getElementById('chk-scan-all').checked;
+  if (currentOp || (!scanAll && !albumIds.length)) return;
+  const limits = downloadLimits();
+  if (!limits) return;
+  const r = await post('/api/download-albums', { albumIds, scanAll, limits });
   if (r.error) appendLog(`Error: ${r.error}`, 'error');
+}
+
+function downloadLimits() {
+  if (manifestStats.batch) return {}; // Resume with the exact persisted byte limit.
+  const limits = {};
+  for (const [key, id] of [['maxItems', 'max-items'], ['maxGB', 'max-gb']]) {
+    const field = document.getElementById(id);
+    if (!field.reportValidity()) return null;
+    if (field.value !== '') limits[key] = field.valueAsNumber;
+  }
+  return limits;
 }
 
 async function stopAlbumDownload() {
@@ -2069,8 +2112,9 @@ async function matchAlbums() {
 
 async function resetManifest() {
   if (!confirm(t('confirmReset'))) return;
-  await post('/api/reset-manifest');
-  manifestStats = {};
+  const result = await post('/api/reset-manifest');
+  if (!result.ok) { appendLog(result.error, 'error'); return; }
+  updateStats({});
   for (let n = 2; n <= 7; n++) {
     const el = document.getElementById(`snum-${n}`);
     if (el) { el.className = 'step-num'; el.textContent = String(n); }

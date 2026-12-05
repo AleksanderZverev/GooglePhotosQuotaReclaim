@@ -1,5 +1,6 @@
 import fs from 'fs';
 import { MANIFEST_FILE } from './config.mjs';
+import { activeBatchPlan, migrationItems } from './batch.mjs';
 
 export function readManifest() {
   if (!fs.existsSync(MANIFEST_FILE)) return [];
@@ -11,15 +12,18 @@ export function writeManifest(data) {
 }
 
 export function manifestStats(manifest) {
+  const items = migrationItems(manifest);
+  const batch = activeBatchPlan(manifest);
   return {
     total: manifest.length,
-    quota: manifest.filter(i => i.consumesQuota).length,
-    downloaded: manifest.filter(i => i.downloaded).length,
-    enriched: manifest.filter(i => i.dedupKey).length,
-    albumsSaved: manifest.filter(i => i.albums !== undefined).length,
-    trashed: manifest.filter(i => i.reuploadComplete).length,
-    pendingPush: manifest.filter(i => i.trashedAt && i.downloadedAs && !i.reuploadComplete).length,
-    verified: manifest.filter(i => i.verified === true).length,
-    restored: manifest.filter(i => i.albumsRestored).length,
+    quota: items.filter(i => i.consumesQuota).length,
+    downloaded: items.filter(i => i.downloaded).length,
+    enriched: items.filter(i => i.dedupKey).length,
+    albumsSaved: items.filter(i => i.albums !== undefined).length,
+    trashed: items.filter(i => i.reuploadComplete).length,
+    pendingPush: items.filter(i => i.trashedAt && i.downloadedAs && !i.reuploadComplete).length,
+    verified: items.filter(i => i.verified === true).length,
+    restored: items.filter(i => i.albumsRestored).length,
+    ...(batch ? { batch: { maxItems: batch.maxItems, maxBytes: batch.maxBytes } } : {}),
   };
 }

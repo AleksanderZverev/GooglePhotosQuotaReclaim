@@ -3,6 +3,7 @@ import path from 'path';
 import { connectCdp } from '../lib/cdp.mjs';
 import { getTokens, enumerateAll, listAllAlbums } from '../lib/rpc.mjs';
 import { readManifest, writeManifest } from '../lib/manifest.mjs';
+import { migrationItems } from '../lib/batch.mjs';
 import { adb, adbAsync, checkAdb, safeName, pixelMediaPath, scanPixelMedia } from '../lib/adb.mjs';
 import { log, opStart, opEnd, isStopRequested } from '../lib/sse.mjs';
 
@@ -74,7 +75,7 @@ export async function repushStep({ concurrency = 3 } = {}) {
   }
   try {
     const manifest = readManifest();
-    const items = manifest.filter(i => i.trashedAt && i.downloadedAs && !i.reuploadComplete);
+    const items = migrationItems(manifest).filter(i => i.trashedAt && i.downloadedAs && !i.reuploadComplete);
     if (!items.length) {
       const msg = 'No trashed items to repush';
       log(msg, 'success');
@@ -191,7 +192,7 @@ export async function trashReuploadStep({ mediaKeys: filterKeys, saveAlbumsFirst
   const cdp = await connectCdp();
   try {
     const manifest = readManifest();
-    const items = manifest.filter(i =>
+    const items = migrationItems(manifest).filter(i =>
       i.downloaded && i.downloadedAs && i.dedupKey && !i.reuploadComplete &&
       (filterKeys ? filterKeys.includes(i.mediaKey) : i.consumesQuota)
     );

@@ -1,6 +1,7 @@
 import { connectCdp } from '../lib/cdp.mjs';
 import { getTokens, enumerateAll, batchQuotaInfo } from '../lib/rpc.mjs';
 import { readManifest, writeManifest } from '../lib/manifest.mjs';
+import { migrationItems } from '../lib/batch.mjs';
 import { log, opStart, opEnd } from '../lib/sse.mjs';
 
 function buildFilenameToItemMap(items) {
@@ -37,7 +38,7 @@ export async function verifyStep() {
   const cdp = await connectCdp();
   try {
     const manifest = readManifest();
-    const items = manifest.filter(i => i.reuploadComplete && i.verified !== true);
+    const items = migrationItems(manifest).filter(i => i.reuploadComplete && i.verified !== true);
     if (!items.length) {
       const msg = 'No items to verify';
       log(msg, 'success');

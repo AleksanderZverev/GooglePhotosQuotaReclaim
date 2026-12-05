@@ -4,7 +4,9 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { SourceTextModule, SyntheticModule } from 'node:vm';
-import { downloadOriginal } from '../lib/download.mjs';
+import { downloadOriginal, DownloadBudgetError } from '../lib/download.mjs';
+import * as batch from '../lib/batch.mjs';
+import { resetMigration } from '../lib/reset.mjs';
 
 const url = 'https://photos.google.com/download?token=test';
 const mediaUrl = 'https://lh3.googleusercontent.com/original';
@@ -64,6 +66,41 @@ test('incomplete media and non-Google redirects leave nothing to match', async t
   assert.deepEqual(cdp.cookiesFor, [url, url]);
 });
 
+test('byte cap is enforced even when Google does not send Content-Length', async t => {
+  const dir = await tempDir(t);
+  const body = new ReadableStream({ start(controller) {
+    controller.enqueue(Uint8Array.of(1, 2));
+    controller.enqueue(Uint8Array.of(3, 4));
+    controller.close();
+  } });
+  await assert.rejects(downloadOriginal(mockCdp(), { path: '/' }, { mediaKey: 'item', filename: 'clip.mp4' }, dir,
+    async () => new Response(body, { headers: { 'content-type': 'video/mp4' } }), 3), DownloadBudgetError);
+  assert.deepEqual(await fs.readdir(path.join(dir, 'automatic')), []);
+});
+
+test('reset preserves recovery files until verification and restoration, then removes only automatic downloads', async t => {
+  const dir = await tempDir(t);
+  const source = { mediaKey: 'batch-item', filename: 'clip.mp4', trashedAt: 'now', albums: [{ albumId: 'trip' }] };
+  source.downloadedAs = await downloadOriginal(mockCdp(), { path: '/' }, source, dir,
+    async () => new Response('media', { headers: { 'content-type': 'video/mp4' } }));
+  const manual = path.join(dir, 'manual.jpg');
+  await fs.writeFile(manual, 'keep');
+  const manifest = path.join(dir, 'manifest.json');
+  const save = () => fs.writeFile(manifest, JSON.stringify([source, { mediaKey: 'manual', downloadedAs: manual }]));
+  await save();
+  assert.throws(() => resetMigration(manifest, dir), /Reset blocked/);
+  source.verified = true;
+  await save();
+  assert.throws(() => resetMigration(manifest, dir), /Reset blocked/);
+  assert.equal(await fs.readFile(source.downloadedAs, 'utf8'), 'media');
+  source.albumsRestored = true;
+  await save();
+  assert.equal(resetMigration(manifest, dir), 1);
+  assert.equal(await fs.readFile(manual, 'utf8'), 'keep');
+  await assert.rejects(fs.stat(manifest), { code: 'ENOENT' });
+  await assert.rejects(fs.stat(source.downloadedAs), { code: 'ENOENT' });
+});
+
 test('album download skips quota-free, out-of-scope and completed entries and retries failures', async () => {
   const manifest = ['first', 'retry', 'existing', 'free', 'outside', 'trashed'].map(mediaKey => ({
     mediaKey, filename: 'same.jpg', consumesQuota: mediaKey !== 'free',
@@ -74,7 +111,7 @@ test('album download skips quota-free, out-of-scope and completed entries and re
   let stopped = false;
   let fail = true;
   const mocks = {
-    'node:fs': { default: { statSync: () => ({ isFile: () => true }) } },
+    'node:fs': { default: { statSync: () => ({ size: 2, isFile: () => true }) } },
     '../lib/cdp.mjs': { connectCdp: async () => ({ close() {} }) },
     '../lib/rpc.mjs': {
       getTokens: async () => ({}),
@@ -83,7 +120,8 @@ test('album download skips quota-free, out-of-scope and completed entries and re
     },
     '../lib/manifest.mjs': { readManifest: () => manifest, writeManifest() {} },
     '../lib/config.mjs': { DOWNLOADS_DIR: '/downloads' },
-    '../lib/download.mjs': { downloadOriginal: async (_, __, item) => {
+    '../lib/batch.mjs': batch,
+    '../lib/download.mjs': { DownloadBudgetError, downloadOriginal: async (_, __, item) => {
       attempts.push(item.mediaKey);
       if (item.mediaKey === 'retry' && fail) throw new Error('transfer interrupted');
       return `/downloads/${item.mediaKey}.jpg`;
@@ -106,4 +144,41 @@ test('album download skips quota-free, out-of-scope and completed entries and re
   stopped = false;
   assert.equal((await mod.namespace.downloadAlbumsStep(options)).downloaded, 1);
   assert.deepEqual(attempts, ['first', 'retry', 'retry']);
+});
+
+test('whole-library batches include the archive and keep both caps across retries', async () => {
+  const manifest = ['big', 'photo', 'archive', 'pending', 'free'].map(mediaKey => ({
+    mediaKey, filename: `${mediaKey}.jpg`, sizeBytes: mediaKey === 'big' ? 100 : 0, consumesQuota: mediaKey !== 'free',
+  }));
+  const attempts = [];
+  const mocks = {
+    'node:fs': { default: { statSync: file => ({ size: file.includes('photo') ? 3 : 2, isFile: () => true }) } },
+    '../lib/cdp.mjs': { connectCdp: async () => ({ close() {} }) },
+    '../lib/rpc.mjs': { getTokens: async () => ({ path: '/' }), enumerateAll: async (_, __, scope) =>
+      scope.archive ? [['archive'], ['pending']] : [['big'], ['photo'], ['free']] },
+    '../lib/config.mjs': { DOWNLOADS_DIR: '/downloads' },
+    '../lib/manifest.mjs': { readManifest: () => manifest, writeManifest() {} },
+    '../lib/batch.mjs': batch,
+    '../lib/download.mjs': { DownloadBudgetError, downloadOriginal: async (_, __, item, ___, ____, remaining) => {
+      attempts.push([item.mediaKey, remaining]);
+      if (remaining < 2) throw new DownloadBudgetError();
+      return `/downloads/${item.mediaKey}.jpg`;
+    } },
+    '../lib/sse.mjs': { isStopRequested: () => false, log() {}, opStart() {}, opEnd() {} },
+  };
+  const mod = new SourceTextModule(await fs.readFile(new URL('../steps/downloadStep.mjs', import.meta.url), 'utf8'));
+  await mod.link(name => new SyntheticModule(Object.keys(mocks[name]), function () {
+    for (const [k, v] of Object.entries(mocks[name])) this.setExport(k, v);
+  }));
+  await mod.evaluate();
+  const first = await mod.namespace.downloadAlbumsStep({ scanAll: true, limits: { maxItems: 2, maxGB: 6e-9 } });
+  assert.equal(first.downloaded, 2);
+  assert.equal(first.deferred, 1);
+  assert.equal(first.limited, true);
+  assert.deepEqual(attempts, [['photo', 6], ['archive', 3]]);
+  const retry = await mod.namespace.downloadAlbumsStep({ scanAll: true });
+  assert.equal(retry.downloaded, 0);
+  assert.equal(attempts.length, 2);
+  assert.equal((await mod.namespace.downloadAlbumsStep({ scanAll: true, limits: { maxItems: 3 } })).ok, false);
+  assert.deepEqual(batch.migrationItems(manifest).map(i => i.mediaKey), ['photo', 'archive']);
 });

@@ -89,11 +89,15 @@ Runs: `opScan`
 
 ## POST /api/scan-full
 
-Scan quota, enrich keys, and save album memberships. Pass `{ "albumIds": ["..."], "downloadOriginals": true }` to download missing originals from those albums before the operation ends. Automatic downloads require a nonempty album selection.
+Scan quota, enrich keys, and save album memberships. Pass `{ "downloadOriginals": true, "limits": { "maxItems": 500, "maxGB": 10 } }` to also prepare a bounded batch. `albumIds` is optional: omit it to include the library and archive. `limits` and its fields are optional; either supplied limit is enforced.
 
 ## POST /api/download-albums
 
-Pass `{ "albumIds": ["..."] }` to download missing originals for scanned quota-consuming items in those albums. The operation links completed files in the manifest and reports progress via SSE. `POST /api/stop` stops before the next file.
+Pass `{ "albumIds": ["..."] }` or `{ "scanAll": true }` to download missing originals for scanned quota-consuming items in that scope. Optional `limits` uses the same format as scan-full. An active batch retains its original limits, including on retries. The operation links completed files in the manifest and reports progress via SSE. `POST /api/stop` stops before the next file.
+
+## POST /api/reset-manifest
+
+Clear the manifest and delete its tracked automatic downloads. Returns `{ "ok": true, "removed": number }`, or HTTP 409 with an error if already-trashed items still need verification or restoration. Manually added files remain in place.
 
 ---
 

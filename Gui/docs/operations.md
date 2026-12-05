@@ -57,11 +57,15 @@ This is only needed for items added by an older version of the scan script, or f
 
 ---
 
-## Automatic downloads from selected albums
+## Automatic downloads and bounded batches
 
-`scanFullStep({ albumIds, downloadOriginals: true })` downloads after the scan and album snapshot finish, in the same operation. `downloadAlbumsStep({ albumIds })` re-enumerates the selected albums to retry missing files without rescanning quota. Both use the selected album media IDs and dedup keys to scope the quota manifest. Already-trashed, completed, and locally linked files are skipped.
+`scanFullStep({ albumIds, downloadOriginals: true, limits })` downloads after the scan and album snapshot finish, in the same operation. Omit `albumIds` to scan and download from the library and archive. `downloadAlbumsStep({ albumIds, scanAll, limits })` re-enumerates the requested scope to retry missing files without rescanning quota. Both intersect quota manifest entries with enumerated media IDs and dedup keys. Already-trashed, completed, and locally linked files are skipped.
 
 `pLFTfd` returns the single-item download URL through Chrome. Node streams media from allowed Google hosts, requests only cookies applicable to each URL, and rejects redirects outside those hosts. A nonempty completed file is renamed from `.part` below `downloads/automatic/` and linked directly through `downloadedAs`. The manual Match operation only considers regular files in the downloads root. Stop is cooperative between files; retry logs are per item.
+
+`limits` accepts `maxItems` and/or decimal `maxGB`. A bounded run persists a `batchPlan` in the manifest and marks successfully prepared entries with `downloadBatch`. Retries use the original scope and limits; already prepared members count toward both budgets. Known oversize files are deferred before the request, and the stream enforces the remaining bytes before writing. Limits apply to batch media bytes. Trash & Push, Repush, Verify, Restore and Pixel Cleanup operate on marked members while a plan exists. A batch that has begun migrating cannot add more files until reset.
+
+Reset checks for unfinished trashed entries across the manifest before deleting anything. If safe, it removes manifest-tracked automatic files and clears the manifest, preserving manually added files and unrelated directory contents. Scan again to build the next batch from the current quota state.
 
 ## opTrashReupload({ mediaKeys?, saveAlbumsFirst? })
 

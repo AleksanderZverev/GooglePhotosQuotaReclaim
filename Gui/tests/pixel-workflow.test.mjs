@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { SourceTextModule, SyntheticModule } from 'node:vm';
+import * as batch from '../lib/batch.mjs';
 
 // Run actual operation modules with in-memory manifests and mocked external I/O.
 async function load(file, overrides = {}) {
@@ -25,6 +26,8 @@ async function load(file, overrides = {}) {
       scanPixelMedia: async () => {}, shellQuote: value => `'${value}'`,
     },
     './trashReuploadStep.mjs': { stripExifThumbnail: value => value },
+    '../lib/batch.mjs': batch,
+    './batch.mjs': batch,
     ...overrides,
   };
   const module = new SourceTextModule(fs.readFileSync(new URL(file, import.meta.url), 'utf8'));
@@ -263,6 +266,29 @@ test('transfer failure stops new trashing, persists recovery state, and resume s
   assert.equal(resumed.ok, true);
   assert.equal(cloudCalls, 1);
   assert.equal(manifest[0].trashError, undefined);
+});
+
+test('Trash & Push ignores already-matched files outside the active batch', async () => {
+  const manifest = ['outside', 'inside'].map(mediaKey => ({
+    mediaKey, filename: `${mediaKey}.mp4`, dedupKey: mediaKey,
+    downloaded: true, downloadedAs: `/downloads/${mediaKey}.mp4`, consumesQuota: true,
+  }));
+  manifest[0].batchPlan = { maxItems: 1 };
+  manifest[1].downloadBatch = true;
+  const pushed = [];
+  const { trashReuploadStep } = await load('../steps/trashReuploadStep.mjs', {
+    fs: { default: { existsSync: () => true, readFileSync: () => Buffer.alloc(4) } },
+    '../lib/manifest.mjs': { readManifest: () => manifest, writeManifest() {} },
+    '../lib/cdp.mjs': { connectCdp: async () => ({ close() {}, evaluate: async () => ({ status: 200 }) }) },
+    '../lib/adb.mjs': {
+      adb() {}, checkAdb: () => true, safeName: name => name,
+      pixelMediaPath: name => `/sdcard/DCIM/Camera/${name}`, scanPixelMedia: async () => {},
+      adbAsync: async args => pushed.push(args[1]),
+    },
+  });
+  assert.equal((await trashReuploadStep({ saveAlbumsFirst: false })).done, 1);
+  assert.deepEqual(pushed, ['/downloads/inside.mp4']);
+  assert.equal(manifest[0].trashedAt, undefined);
 });
 
 test('pending-push statistics expose recovery even when no uploads succeeded', async () => {

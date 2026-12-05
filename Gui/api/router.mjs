@@ -15,6 +15,7 @@ import { restoreAlbumsStep } from '../steps/albumsStep.mjs';
 import { trashReuploadStep, repushStep } from '../steps/trashReuploadStep.mjs';
 import { verifyStep } from '../steps/verifyStep.mjs';
 import { downloadAlbumsStep } from '../steps/downloadStep.mjs';
+import { resetMigration } from '../lib/reset.mjs';
 import { cleanupPixelStep, matchManifestStep, matchAlbumsStep, switchAccountStep, pushFolderStep } from '../steps/miscSteps.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -158,12 +159,6 @@ function buildOperationsMap(body) {
     '/api/match':          () => body.albumIds?.length ? matchAlbumsStep(body) : matchManifestStep(),
     '/api/switch-account': () => body.path ? switchAccountStep(body.path) : Promise.resolve({ error: 'path required' }),
     '/api/push-folder':    () => body.folderPath ? pushFolderStep(body) : Promise.resolve({ error: 'folderPath required' }),
-    '/api/reset-manifest': () => {
-      if (fs.existsSync(MANIFEST_FILE)) fs.unlinkSync(MANIFEST_FILE);
-      broadcast('stats', manifestStats([]));
-      log('Manifest deleted.', 'warn');
-      return Promise.resolve({ ok: true });
-    },
   };
 }
 
@@ -201,6 +196,17 @@ export async function handle(req, res) {
 
   if (currentOp) {
     return json(res, { error: `Operation '${currentOp}' is running`, busy: true }, 409);
+  }
+
+  if (pathname === '/api/reset-manifest') {
+    try {
+      const removed = resetMigration(MANIFEST_FILE, DOWNLOADS_DIR);
+      broadcast('stats', manifestStats([]));
+      log(`Manifest reset; removed ${removed} automatic download(s).`, 'warn');
+      return json(res, { ok: true, removed });
+    } catch (err) {
+      return json(res, { ok: false, error: err.message }, 409);
+    }
   }
 
   const ops = buildOperationsMap(body);
