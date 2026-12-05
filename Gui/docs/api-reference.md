@@ -19,7 +19,7 @@ Server-Sent Events stream. Connect once; stays open.
 | `opStart`      | `name: string`                              | Operation begins                  |
 | `opEnd`        | `name: string`, `ok: boolean`, `summary: string` | Operation finishes           |
 
-`ManifestStats`: `{ total, quota, downloaded, enriched, albumsSaved, trashed, verified, restored }`
+`ManifestStats`: `{ total, quota, downloaded, enriched, albumsSaved, trashed, pendingPush, verified, restored }`
 
 ---
 
@@ -150,6 +150,14 @@ Remove individual manifest-tracked, verified migration files from `/sdcard/DCIM/
 **Body:** `{}`
 
 Runs: `opCleanupPixel`
+
+## POST /api/repush
+
+Retry only already-trashed items with incomplete transfers. Does not trash or permanently delete cloud items, and skips completed transfers.
+
+**Body:** `{ "concurrency": 3 }` (optional; ADB commands remain serialized).
+
+The status endpoint includes `adbPath`, `adbServerPort`, and `manifest.pendingPush` for diagnosing ADB connections and detecting recoverable transfers.
 
 ---
 

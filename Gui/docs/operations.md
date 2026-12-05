@@ -68,17 +68,23 @@ This is only needed for items added by an older version of the scan script, or f
 
 **Steps:**
 1. If `saveAlbumsFirst=true` (default): runs inline album save for items missing `albums`
-2. Processes in batches of 10:
+2. Processes with the configured worker concurrency (ADB commands themselves are serialized):
    - Trash via `XwAOJf` RPC (uses `dedupKey`, not `mediaKey`)
    - `adb push` to `/sdcard/DCIM/Camera/<safeName>`
    - Requests Android media scanning using `MEDIA_SCANNER_SCAN_FILE`, allowing Android to detect photo/video type and embedded metadata
    - Marks `reuploadComplete=true` only if trash, push, and the media-scan command succeed (this does not mean cloud backup is complete)
-3. Saves manifest after each batch
+3. Saves the manifest immediately after cloud trash succeeds and after every transfer result. An ADB/transfer failure stops new items, while already in-flight workers finish. Retrying an item with `trashedAt` skips cloud deletion and any immediate permanent-delete request.
 4. Restarts Google Photos app on Pixel to trigger backup
 
 **Filter behaviour:** If `mediaKeys` array is provided, only those items are processed. Otherwise, all `consumesQuota && downloaded && dedupKey && !reuploadComplete` items.
 
 **Critical:** An item is never marked complete if only trash succeeded but push failed — that would mean the photo is deleted with no local copy pushed. The `trashError` field records failures.
+
+### opRepush({ concurrency? }) — interrupted-transfer recovery
+
+`POST /api/repush` transfers only items with `trashedAt`, `downloadedAs`, and no `reuploadComplete`. It makes no cloud mutations. Each success/failure is saved; a failure stops taking new items. Successful transfers clear stale `trashError` and `pixelCleanedAt` fields. `manifestStats.pendingPush` counts these pending items so the GUI can expose recovery even when no transfers succeeded. Do not reset the manifest to recover from an ADB error.
+
+All ADB operations use a dedicated local server port (`GPHOTOS_ADB_SERVER_PORT`, default `5038`) and async commands are serialized. Pushes and media-scan broadcasts retry transient transport errors at most twice; arbitrary shell commands are not automatically retried. Status polling returns its last device result while async commands are queued instead of invoking another client during a transfer.
 
 ---
 

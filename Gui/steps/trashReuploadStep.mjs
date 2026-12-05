@@ -74,7 +74,7 @@ export async function repushStep({ concurrency = 3 } = {}) {
   }
   try {
     const manifest = readManifest();
-    const items = manifest.filter(i => i.trashedAt && i.downloadedAs);
+    const items = manifest.filter(i => i.trashedAt && i.downloadedAs && !i.reuploadComplete);
     if (!items.length) {
       const msg = 'No trashed items to repush';
       log(msg, 'success');
@@ -92,10 +92,11 @@ export async function repushStep({ concurrency = 3 } = {}) {
     }
     const poolSize = Math.max(1, Math.min(concurrency, 10));
     log(`Repushing ${toPush.length} items to Pixel (concurrency: ${poolSize}).`);
-    let counter = 0, done = 0, errors = 0;
+    let counter = 0, done = 0, errors = 0, halted = false;
     const iter = toPush[Symbol.iterator]();
     async function worker() {
       for (;;) {
+        if (halted || isStopRequested()) break;
         const { value: item, done: d } = iter.next();
         if (d) break;
         const n = ++counter;
@@ -105,13 +106,17 @@ export async function repushStep({ concurrency = 3 } = {}) {
           await pushPhotoToPixel(item);
           item.reuploadComplete = true;
           item.reuploadedAt = new Date().toISOString();
+          delete item.trashError;
+          delete item.pixelCleanedAt;
           done++;
           log(`  ✓ ${label}`);
         } catch (err) {
           log(`  ✗ ${label}: ${err.message}`, 'error');
+          item.trashError = err.message;
+          halted = true;
           errors++;
         }
-        if ((done + errors) % 10 === 0) writeManifest(manifest);
+        writeManifest(manifest);
       }
     }
     await Promise.all(Array.from({ length: poolSize }, worker));
@@ -123,8 +128,8 @@ export async function repushStep({ concurrency = 3 } = {}) {
     } catch (err) { log(`Could not restart Photos: ${err.message}`, 'warn'); }
     const summary = `Repushed ${done}/${toPush.length} items${errors ? `, ${errors} errors` : ''}.`;
     log(summary, errors > 0 ? 'warn' : 'success');
-    opEnd('repush', errors === 0, summary);
-    return { ok: true, done, errors };
+    opEnd('repush', errors === 0 && done === toPush.length, summary);
+    return { ok: errors === 0 && done === toPush.length, done, errors };
   } catch (err) {
     log(`Repush failed: ${err.message}`, 'error');
     opEnd('repush', false, err.message);
@@ -220,43 +225,54 @@ export async function trashReuploadStep({ mediaKeys: filterKeys, saveAlbumsFirst
     let totalDone = 0;
     let totalErrors = 0;
     let wasStopped = false;
+    let transferFailed = false;
     const iter = items[Symbol.iterator]();
 
     async function worker() {
       for (;;) {
-        if (isStopRequested()) { wasStopped = true; break; }
+        if (isStopRequested() || transferFailed) { wasStopped = true; break; }
         const { value: item, done } = iter.next();
         if (done) break;
 
         const n = ++counter;
         const label = item.filename || item.mediaKey.slice(0, 16);
         try {
-          log(`[${n}/${items.length}] Trashing ${label}...`);
-          await trashPhoto(cdp, tokens, item.dedupKey);
-          item.trashedAt = new Date().toISOString();
+          if (!item.trashedAt) {
+            log(`[${n}/${items.length}] Trashing ${label}...`);
+            await trashPhoto(cdp, tokens, item.dedupKey);
+            item.trashedAt = new Date().toISOString();
+            // Persist before ADB: recovery must not trash this item again after a crash.
+            writeManifest(manifest);
 
-          if (emptyTrash) {
-            try {
-              await permanentDeleteFromTrash(cdp, tokens, item.dedupKey);
-              log(`  Permanently deleted from trash: ${label}`);
-            } catch (e) {
-              log(`  Could not permanently delete: ${e.message}`, 'warn');
+            if (emptyTrash) {
+              try {
+                await permanentDeleteFromTrash(cdp, tokens, item.dedupKey);
+                log(`  Permanently deleted from trash: ${label}`);
+              } catch (e) {
+                log(`  Could not permanently delete: ${e.message}`, 'warn');
+              }
             }
-          }
+          } else log(`[${n}/${items.length}] Resuming transfer of ${label} (already trashed)...`);
 
           await pushPhotoToPixel(item);
           item.reuploadComplete = true;
           item.reuploadedAt = new Date().toISOString();
+          delete item.trashError;
+          delete item.pixelCleanedAt;
           totalDone++;
           log(`  ✓ ${label}`);
         } catch (err) {
           log(`  ✗ ${label}: ${err.message}`, 'error');
           item.trashError = err.message;
+          if (item.trashedAt) {
+            transferFailed = true;
+            log('Transfer failed; stopping new items. Use Repush to Phone to retry pending transfers without trashing again.', 'warn');
+          }
           totalErrors++;
         }
 
         completedCount++;
-        if (completedCount % 10 === 0) writeManifest(manifest);
+        writeManifest(manifest);
       }
     }
 
@@ -278,7 +294,7 @@ export async function trashReuploadStep({ mediaKeys: filterKeys, saveAlbumsFirst
       : `Done: ${totalDone} processed, ${totalErrors} errors.`;
     log(summary, wasStopped || totalErrors > 0 ? 'warn' : 'success');
     opEnd('trash-reupload', !wasStopped && totalErrors === 0, summary);
-    return { ok: true, done: totalDone, errors: totalErrors, stopped: wasStopped };
+    return { ok: !wasStopped && totalErrors === 0, done: totalDone, errors: totalErrors, stopped: wasStopped };
   } catch (err) {
     log(`Trash+Reupload failed: ${err.message}`, 'error');
     opEnd('trash-reupload', false, err.message);

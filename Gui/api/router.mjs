@@ -7,7 +7,7 @@ import { getTokens, listAllAlbums, clearAlbumsCache } from '../lib/rpc.mjs';
 import { readManifest, manifestStats, writeManifest } from '../lib/manifest.mjs';
 import { broadcast, log, currentOp, sseClients, requestStop } from '../lib/sse.mjs';
 import { launchChrome, deleteProfile } from '../lib/chrome.mjs';
-import { checkAdb } from '../lib/adb.mjs';
+import { checkAdb, ADB_SERVER_PORT } from '../lib/adb.mjs';
 import { CHROME_PROFILE_DIR, DOWNLOADS_DIR, MANIFEST_FILE, PORT, ADB_PATH, WORK_DIR } from '../lib/config.mjs';
 import { scanStep, scanFullStep } from '../steps/scanStep.mjs';
 import { enrichStep } from '../steps/enrichStep.mjs';
@@ -88,6 +88,8 @@ async function handleStatusRequest(res) {
       manifest: manifestStats(readManifest()),
       currentOp,
       adbBinaryFound: fs.existsSync(ADB_PATH),
+      adbPath: ADB_PATH,
+      adbServerPort: ADB_SERVER_PORT,
       adbConnected: checkAdb(),
       workDir: WORK_DIR,
       downloadsDir: DOWNLOADS_DIR,

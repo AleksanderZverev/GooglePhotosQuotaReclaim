@@ -18,6 +18,7 @@ export function manifestStats(manifest) {
     enriched: manifest.filter(i => i.dedupKey).length,
     albumsSaved: manifest.filter(i => i.albums !== undefined).length,
     trashed: manifest.filter(i => i.reuploadComplete).length,
+    pendingPush: manifest.filter(i => i.trashedAt && i.downloadedAs && !i.reuploadComplete).length,
     verified: manifest.filter(i => i.verified === true).length,
     restored: manifest.filter(i => i.albumsRestored).length,
   };

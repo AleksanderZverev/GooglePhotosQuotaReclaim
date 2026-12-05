@@ -46,6 +46,17 @@ ADB is bundled in the release archive — no extra steps needed.
 
 Download [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools) from the official Android site, extract the archive, and copy the `adb` binary into the `adb/` folder next to the app, replacing the placeholder file.
 
+### ADB version conflicts and failed-transfer recovery
+
+Messages such as `adb server version (40) doesn't match this client (41)` followed by `protocol fault` / `connection reset` indicate competing ADB clients or an interrupted connection. This app now uses a separate local ADB server on **port 5038** for all commands, including status polling, instead of sharing the usual port 5037. Commands are serialized; transient push/media-scan connection errors are retried up to two times. The app does not kill other tools' ADB servers.
+
+- Restart the app after updating. Close any older copies of this app, phone-management utilities, or other ADB tools if they keep taking control of the USB device. Use a current official Platform Tools build.
+- To select a different dedicated port, set `GPHOTOS_ADB_SERVER_PORT` before starting Node (PowerShell example: `$env:GPHOTOS_ADB_SERVER_PORT = "5039"`). Avoid a port already used by another ADB version. Inherited ADB server socket/address variables are ignored so every app command uses the selected local port.
+- To inspect this app's server manually, use its exact binary and port: `& "C:\path\to\adb.exe" -P 5038 devices` in PowerShell. `/api/status` reports `adbPath` and `adbServerPort`; `WORK_DIR` determines the bundled ADB location.
+- If a transfer still fails, Trash & Push stops taking new items; already in-flight workers may finish. The manifest is saved immediately after each successful cloud trash operation and after each transfer result.
+- **Keep the existing manifest and downloaded originals.** Click **Repush to Phone** to retry only already-trashed items whose transfers are incomplete, without any further cloud deletion. The button is available even if every transfer failed. After recovering those files, Trash & Push can process the remaining untouched items; retrying it also skips deletion for items already marked `trashedAt`.
+- Wait for Pixel backup, then Verify and Restore Albums & Archives as usual. Do not reset the manifest or permanently empty trash as a connection-error workaround.
+
 ## How it works
 
 1. **Scan & Prepare** — select albums in the sidebar (or enable *Scan all library*) to find all photos that consume quota; the app also detects which ones are archived and saves album memberships

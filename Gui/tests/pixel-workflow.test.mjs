@@ -9,6 +9,7 @@ async function load(file, overrides = {}) {
   const mocks = {
     fs: { default: fs },
     path: { default: path },
+    'node:timers/promises': { setTimeout: async () => {} },
     '../lib/cdp.mjs': { connectCdp: async () => ({ close() {} }) },
     '../lib/rpc.mjs': {
       getTokens: async () => ({ path: '/', at: '', fsid: '', bl: '' }),
@@ -93,30 +94,36 @@ test('album retry retains the first membership and retries only the failed album
   assert.equal(item.albumsRestored, true);
 });
 
-async function mockAdb() {
+async function mockAdb(handler) {
   const calls = [];
+  const syncCalls = [];
   const adb = await load('../lib/adb.mjs', {
     fs: { default: { existsSync: () => true } },
     child_process: {
-      execSync: () => 'serial\tdevice', exec() { throw new Error('Shell execution was not expected'); },
+      execSync: (command, options) => {
+        syncCalls.push({ command, options });
+        return 'serial\tdevice';
+      },
+      exec() { throw new Error('Shell execution was not expected'); },
       execFile: (binary, args, options, callback) => {
         calls.push({ binary, args, options });
-        callback(null, 'Broadcast completed');
+        if (handler) handler(args, callback);
+        else callback(null, 'Broadcast completed');
       },
     },
     './config.mjs': { ADB_PATH: '/adb', ADB_EXE: 'adb', ADB_DOWNLOAD_URL: 'https://example.com' },
   });
-  return { adb, calls };
+  return { adb, calls, syncCalls };
 }
 
 test('Android scanner handles video and special characters without JPEG registration', async () => {
   const { adb, calls } = await mockAdb();
   await adb.scanPixelMedia(adb.safeName("clip 'one' & two.mp4"));
-  assert.equal(calls[0].args[0], 'shell');
-  assert.match(calls[0].args[1], /MEDIA_SCANNER_SCAN_FILE/);
-  assert.match(calls[0].args[1], /%26/);
-  assert.match(calls[0].args[1], /\.mp4/);
-  assert.doesNotMatch(calls[0].args[1], /image\/jpeg|content insert/);
+  assert.deepEqual(Array.from(calls[0].args.slice(0, 3)), ['-P', String(adb.ADB_SERVER_PORT), 'shell']);
+  assert.match(calls[0].args[3], /MEDIA_SCANNER_SCAN_FILE/);
+  assert.match(calls[0].args[3], /%26/);
+  assert.match(calls[0].args[3], /\.mp4/);
+  assert.doesNotMatch(calls[0].args[3], /image\/jpeg|content insert/);
   assert.equal(calls[0].options.timeout, 600000);
   assert.throws(() => adb.pixelMediaPath('../other.jpg'));
   assert.throws(() => adb.pixelMediaPath('*'));
@@ -136,7 +143,7 @@ test('cleanup deletes only verified tracked files, protects shared names, and is
   });
   assert.equal((await cleanupPixelStep()).ok, true);
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].args[1], "rm -f -- '/sdcard/DCIM/Camera/done.mp4'");
+  assert.equal(calls[0].args[3], "rm -f -- '/sdcard/DCIM/Camera/done.mp4'");
   assert.ok(manifest[0].pixelCleanedAt);
   assert.equal(manifest[1].pixelCleanedAt, undefined);
   await cleanupPixelStep();
@@ -147,7 +154,10 @@ test('cleanup deletes only verified tracked files, protects shared names, and is
 });
 
 test('repush requests media scanning and leaves failed scans incomplete', async () => {
-  const manifest = [{ trashedAt: '2026-01-01', downloadedAs: '/downloads/clip.mp4', filename: 'clip.mp4' }];
+  const manifest = [
+    { trashedAt: '2026-01-01', downloadedAs: '/downloads/clip.mp4', filename: 'clip.mp4' },
+    { trashedAt: '2026-01-01', downloadedAs: '/downloads/already-done.jpg', reuploadComplete: true },
+  ];
   const pushed = [];
   let failScan = true;
   const { repushStep } = await load('../steps/trashReuploadStep.mjs', {
@@ -168,5 +178,98 @@ test('repush requests media scanning and leaves failed scans incomplete', async 
   failScan = false;
   assert.equal((await repushStep()).done, 1);
   assert.equal(manifest[0].reuploadComplete, true);
+  assert.equal(manifest[0].trashError, undefined);
   assert.deepEqual(Array.from(pushed[0]), ['push', '/downloads/clip.mp4', '/sdcard/DCIM/Camera/clip.mp4']);
+  assert.equal((await repushStep()).done, 0);
+});
+
+test('ADB commands are serialized, use the same isolated port, and polling stays cached during transfers', async () => {
+  const callbacks = [];
+  const { adb, calls, syncCalls } = await mockAdb((args, callback) => callbacks.push(callback));
+  assert.equal(adb.checkAdb(), true);
+  assert.match(syncCalls[0].command, new RegExp(`-P ${adb.ADB_SERVER_PORT} devices`));
+  const first = adb.adbAsync(['push', '/first', '/remote-first']);
+  const second = adb.adbAsync(['push', '/second', '/remote-second']);
+  await Promise.resolve();
+  assert.equal(calls.length, 1);
+  assert.equal(adb.checkAdb(), true);
+  assert.equal(syncCalls.length, 1);
+  callbacks.shift()(null, 'first pushed');
+  assert.equal(await first, 'first pushed');
+  // The queued command may start on the next promise turn.
+  await Promise.resolve();
+  assert.equal(calls.length, 2);
+  callbacks.shift()(null, 'second pushed');
+  assert.equal(await second, 'second pushed');
+  assert.equal(calls[0].options.env.ADB_SERVER_SOCKET, undefined);
+  assert.equal(calls[0].options.env.ANDROID_ADB_SERVER_PORT, undefined);
+});
+
+test('ADB retries transient push resets, bounds attempts, and does not retry permanent failures', async () => {
+  let failures = 1;
+  const { adb, calls } = await mockAdb((args, callback) => {
+    if (failures-- > 0) callback(new Error('protocol fault: connection reset'), '', 'connection reset');
+    else callback(null, 'pushed');
+  });
+  assert.equal(await adb.adbAsync(['push', '/file', '/remote']), 'pushed');
+  assert.equal(calls.length, 2);
+  failures = 10;
+  await assert.rejects(adb.adbAsync(['push', '/file', '/remote']), /connection reset/);
+  assert.equal(calls.length, 5);
+  const permanent = await mockAdb((args, callback) => callback(new Error('remote: No space left on device'), '', 'No space left on device'));
+  await assert.rejects(permanent.adb.adbAsync(['push', '/file', '/remote']), /No space/);
+  assert.equal(permanent.calls.length, 1);
+  const shell = await mockAdb((args, callback) => callback(new Error('connection reset'), '', 'connection reset'));
+  await assert.rejects(shell.adb.adbAsync(['shell', 'some-non-idempotent-command']), /connection reset/);
+  assert.equal(shell.calls.length, 1);
+  // A failed command must not poison the queue for the next operation.
+  failures = 0;
+  assert.equal(await adb.adbAsync(['push', '/file', '/remote']), 'pushed');
+});
+
+test('transfer failure stops new trashing, persists recovery state, and resume skips cloud deletion', async () => {
+  const manifest = Array.from({ length: 3 }, (_, n) => ({
+    mediaKey: `old-${n}`, dedupKey: `dedup-${n}`, filename: `${n}.mp4`,
+    downloaded: true, downloadedAs: `/downloads/${n}.mp4`, consumesQuota: true,
+  }));
+  let cloudCalls = 0, fail = true;
+  const snapshots = [];
+  const { trashReuploadStep } = await load('../steps/trashReuploadStep.mjs', {
+    fs: { default: { existsSync: () => true, readFileSync: () => Buffer.alloc(4) } },
+    '../lib/manifest.mjs': {
+      readManifest: () => manifest,
+      writeManifest: data => snapshots.push(JSON.parse(JSON.stringify(data))),
+    },
+    '../lib/cdp.mjs': { connectCdp: async () => ({ close() {}, evaluate: async () => {
+      cloudCalls++;
+      return { status: 200, hasError: false };
+    } }) },
+    '../lib/adb.mjs': {
+      adb() {}, checkAdb: () => true, safeName: name => name,
+      pixelMediaPath: name => `/sdcard/DCIM/Camera/${name}`, scanPixelMedia: async () => {},
+      adbAsync: async () => {
+        assert.ok(snapshots.some(snapshot => snapshot[0].trashedAt));
+        if (fail) throw new Error('connection reset');
+      },
+    },
+  });
+  const failed = await trashReuploadStep({ concurrency: 1, saveAlbumsFirst: false });
+  assert.equal(failed.ok, false);
+  assert.equal(cloudCalls, 1);
+  assert.ok(manifest[0].trashedAt);
+  assert.equal(manifest[1].trashedAt, undefined);
+  fail = false;
+  const resumed = await trashReuploadStep({ concurrency: 1, saveAlbumsFirst: false, mediaKeys: ['old-0'], emptyTrash: true });
+  assert.equal(resumed.ok, true);
+  assert.equal(cloudCalls, 1);
+  assert.equal(manifest[0].trashError, undefined);
+});
+
+test('pending-push statistics expose recovery even when no uploads succeeded', async () => {
+  const { manifestStats } = await load('../lib/manifest.mjs', {
+    './config.mjs': { MANIFEST_FILE: '/manifest.json' },
+  });
+  const stats = manifestStats([{ trashedAt: 'now', downloadedAs: '/file.jpg' }]);
+  assert.equal(stats.trashed, 0);
+  assert.equal(stats.pendingPush, 1);
 });

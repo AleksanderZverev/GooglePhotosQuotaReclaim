@@ -1832,7 +1832,7 @@ function updateButtonStates() {
   setBtn('btn-trash-reupload', (s.downloaded ?? 0) > 0);
   const repushBtn = document.getElementById('btn-repush');
   if (repushBtn) {
-    const showRepush = (s.trashed ?? 0) > 0;
+    const showRepush = (s.pendingPush ?? 0) > 0;
     repushBtn.style.display = showRepush ? 'inline-block' : 'none';
     repushBtn.disabled = busy || !showRepush;
   }

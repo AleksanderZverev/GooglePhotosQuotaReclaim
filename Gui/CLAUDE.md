@@ -14,6 +14,8 @@ cd Gui && node server.mjs
 - Pixel 4 XL: use **Storage Saver** on the phone (Pixel 1 uses Original quality). Verification accepts either quality when quota is explicitly free. See the root README for the pilot workflow.
 - Transfers request Android media scanning for both photos and videos; `reuploadComplete` means transferred, not cloud backup complete.
 - Album retries track `albums[].restored`; cleanup only deletes verified manifest-tracked `pushedAs` files and records `pixelCleanedAt`.
+- ADB uses a dedicated port (`GPHOTOS_ADB_SERVER_PORT`, default 5038); async commands are queued and polling uses cached status during transfers. Do not add a direct unscoped ADB invocation.
+- Persist `trashedAt` before ADB push. On transfer failure stop taking new items; retries skip cloud deletion. Repush only handles incomplete transfers; `pendingPush` exposes them even when zero uploads succeeded.
 
 - **Деструктивный шаг необратим.** `opTrashReupload` удаляет фото из облака до того как Pixel сделает бэкап. Перед запуском: все файлы должны быть в `downloads/`, у всех должен быть `dedupKey`.
 - **Одна операция одновременно.** `currentOp` — модульная переменная. Все POST `/api/*` возвращают `409` если занято. Не добавляй параллельный запуск.
