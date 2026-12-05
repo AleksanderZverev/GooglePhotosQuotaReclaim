@@ -171,7 +171,7 @@ Retry only already-trashed items with incomplete transfers. Does not trash or pe
 
 **Body:** `{ "concurrency": 3 }` (optional; ADB commands remain serialized).
 
-The status endpoint includes `adbPath`, `adbServerPort`, and `manifest.pendingPush` for diagnosing ADB connections and detecting recoverable transfers.
+The status endpoint includes `adbPath`, `adbServerPort` (the preferred port; the client may reuse 5037 when another server already sees the device), and `manifest.pendingPush` for diagnosing ADB connections and detecting recoverable transfers.
 
 ---
 

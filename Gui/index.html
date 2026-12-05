@@ -1759,7 +1759,7 @@ function connectSSE() {
       if (msg.summary) appendLog(msg.ok ? `✓ ${msg.name}: ${msg.summary}` : `✗ ${msg.name}: ${msg.summary}`, msg.ok ? 'success' : 'error');
       if (msg.name === 'trash-reupload' && awaitingPixelRestore) {
         awaitingPixelRestore = false;
-        showModal({
+        if (msg.ok) showModal({
           title: t('modalAfterTrashTitle'),
           body: t('modalAfterTrashBody'),
           buttons: [{ text: t('modalAfterTrashClose'), cls: 'primary', action: () => {} }],
@@ -2158,7 +2158,7 @@ async function runTrashReupload() {
       { text: t('modalTrashConfirm'), cls: 'primary danger', action: async () => {
         awaitingPixelRestore = true;
         const r = await post('/api/trash-reupload', { emptyTrash, concurrency });
-        if (r.error) appendLog(`Error: ${r.error}`, 'error');
+        if (r.error) { awaitingPixelRestore = false; appendLog(`Error: ${r.error}`, 'error'); }
       }},
     ],
   });

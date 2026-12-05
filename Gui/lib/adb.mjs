@@ -12,21 +12,49 @@ const adbEnv = { ...process.env };
 delete adbEnv.ADB_SERVER_SOCKET;
 delete adbEnv.ANDROID_ADB_SERVER_PORT;
 delete adbEnv.ANDROID_ADB_SERVER_ADDRESS;
+const FALLBACK_SERVER_PORT = 5037;
 let commandQueue = Promise.resolve();
 let pendingCommands = 0;
 let lastConnected = false;
+let activePort = null;
 
-export function adb(cmd) {
+function ensureAdbBinary() {
   if (!fs.existsSync(ADB_PATH)) {
     throw new Error(`ADB binary not found at ${ADB_PATH}. Download Platform Tools from ${ADB_DOWNLOAD_URL} and place ${ADB_EXE} in the adb/ folder.`);
   }
-  return execSync(`"${ADB_PATH}" -P ${ADB_SERVER_PORT} ${cmd}`, { encoding: 'utf8', timeout: 30000, windowsHide: true, env: adbEnv }).trim();
+}
+
+function devicesOn(port) {
+  return execSync(`"${ADB_PATH}" -P ${port} devices`, { encoding: 'utf8', timeout: 30000, windowsHide: true, env: adbEnv }).trim();
+}
+
+function hasDevice(output) {
+  return output.split(/\r?\n/).some(line => /\tdevice(\s|$)/.test(line));
+}
+
+function findDevicePort() {
+  ensureAdbBinary();
+  for (const port of new Set([ADB_SERVER_PORT, FALLBACK_SERVER_PORT])) {
+    try {
+      if (hasDevice(devicesOn(port))) return port;
+    } catch {}
+  }
+  return null;
+}
+
+export function adbPort() {
+  if (!activePort) activePort = findDevicePort() ?? ADB_SERVER_PORT;
+  return activePort;
+}
+
+export function adb(cmd) {
+  ensureAdbBinary();
+  return execSync(`"${ADB_PATH}" -P ${adbPort()} ${cmd}`, { encoding: 'utf8', timeout: 30000, windowsHide: true, env: adbEnv }).trim();
 }
 
 function runAdbAsync(cmd) {
-  if (!fs.existsSync(ADB_PATH)) {
-    return Promise.reject(new Error(`ADB binary not found at ${ADB_PATH}. Download Platform Tools from ${ADB_DOWNLOAD_URL} and place ${ADB_EXE} in the adb/ folder.`));
-  }
+  ensureAdbBinary();
+  const port = adbPort();
   return new Promise((resolve, reject) => {
     const callback = (err, stdout, stderr) => {
       if (err) {
@@ -35,8 +63,8 @@ function runAdbAsync(cmd) {
       } else resolve(stdout.trim());
     };
     const options = { encoding: 'utf8', timeout: 600000, windowsHide: true, env: adbEnv };
-    if (Array.isArray(cmd)) execFile(ADB_PATH, ['-P', String(ADB_SERVER_PORT), ...cmd], options, callback);
-    else exec(`"${ADB_PATH}" -P ${ADB_SERVER_PORT} ${cmd}`, options, callback);
+    if (Array.isArray(cmd)) execFile(ADB_PATH, ['-P', String(port), ...cmd], options, callback);
+    else exec(`"${ADB_PATH}" -P ${port} ${cmd}`, options, callback);
   });
 }
 
@@ -50,6 +78,7 @@ export function adbAsync(cmd) {
       try { return await runAdbAsync(cmd); }
       catch (err) {
         if (!retryable || !err.adbTransportFailure || attempt >= 2) throw err;
+        activePort = null;
         await delay(500 * (attempt + 1));
       }
     }
@@ -79,8 +108,16 @@ export async function scanPixelMedia(name) {
 export function checkAdb() {
   // Status polling must not start/restart a server in the middle of a transfer.
   if (pendingCommands) return lastConnected;
-  try { lastConnected = adb('devices').includes('\tdevice'); }
-  catch { lastConnected = false; }
+  try {
+    ensureAdbBinary();
+    if (activePort && hasDevice(devicesOn(activePort))) {
+      lastConnected = true;
+      return true;
+    }
+    const found = findDevicePort();
+    activePort = found ?? ADB_SERVER_PORT;
+    lastConnected = found !== null;
+  } catch { lastConnected = false; }
   return lastConnected;
 }
 

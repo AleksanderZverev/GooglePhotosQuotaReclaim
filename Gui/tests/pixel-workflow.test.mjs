@@ -258,6 +258,44 @@ test('ADB commands are serialized, use the same isolated port, and polling stays
   assert.equal(calls[0].options.env.ANDROID_ADB_SERVER_PORT, undefined);
 });
 
+test('ADB falls back to an existing server that already owns the device', async () => {
+  const syncCalls = [];
+  const fileCalls = [];
+  const adb = await load('../lib/adb.mjs', {
+    fs: { default: { existsSync: () => true } },
+    child_process: {
+      execSync: command => {
+        syncCalls.push(command);
+        return /-P 5037 devices/.test(command) ? 'serial\tdevice' : 'List of devices attached';
+      },
+      exec() { throw new Error('Shell execution was not expected'); },
+      execFile: (binary, args, options, callback) => {
+        fileCalls.push({ binary, args });
+        callback(null, 'pushed');
+      },
+    },
+    './config.mjs': { ADB_PATH: '/adb', ADB_EXE: 'adb', ADB_DOWNLOAD_URL: 'https://example.com' },
+  });
+  assert.equal(adb.checkAdb(), true);
+  assert.match(syncCalls[0], /-P 5038 devices/);
+  assert.match(syncCalls[1], /-P 5037 devices/);
+  assert.equal(await adb.adbAsync(['push', '/file', '/remote']), 'pushed');
+  assert.deepEqual(fileCalls[0].args.slice(0, 2), ['-P', '5037']);
+});
+
+test('ADB ignores offline and unauthorized devices', async () => {
+  const adb = await load('../lib/adb.mjs', {
+    fs: { default: { existsSync: () => true } },
+    child_process: {
+      execSync: () => 'serial\toffline\nserial2\tunauthorized',
+      exec() { throw new Error('Shell execution was not expected'); },
+      execFile() { throw new Error('Shell execution was not expected'); },
+    },
+    './config.mjs': { ADB_PATH: '/adb', ADB_EXE: 'adb', ADB_DOWNLOAD_URL: 'https://example.com' },
+  });
+  assert.equal(adb.checkAdb(), false);
+});
+
 test('ADB retries transient push resets, bounds attempts, and does not retry permanent failures', async () => {
   let failures = 1;
   const { adb, calls } = await mockAdb((args, callback) => {

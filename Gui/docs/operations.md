@@ -96,7 +96,7 @@ Reset checks for unfinished trashed entries across the manifest before deleting 
 
 `POST /api/repush` transfers only items with `trashedAt`, `downloadedAs`, and no `reuploadComplete`. It makes no cloud mutations. Each success/failure is saved; a failure stops taking new items. Successful transfers clear stale `trashError` and `pixelCleanedAt` fields. `manifestStats.pendingPush` counts these pending items so the GUI can expose recovery even when no transfers succeeded. Do not reset the manifest to recover from an ADB error.
 
-All ADB operations use a dedicated local server port (`GPHOTOS_ADB_SERVER_PORT`, default `5038`) and async commands are serialized. Pushes and media-scan broadcasts retry transient transport errors at most twice; arbitrary shell commands are not automatically retried. Status polling returns its last device result while async commands are queued instead of invoking another client during a transfer.
+All ADB operations prefer a dedicated local server port (`GPHOTOS_ADB_SERVER_PORT`, default `5038`) and async commands are serialized. When another server already owns the USB device, the client detects it and reuses that port (usually `5037`) instead of reporting no device. Pushes and media-scan broadcasts retry transient transport errors at most twice; arbitrary shell commands are not automatically retried. Status polling returns its last device result while async commands are queued instead of invoking another client during a transfer.
 
 ---
 
