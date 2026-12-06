@@ -1,9 +1,9 @@
-import fs from 'node:fs';
 import { connectCdp } from '../lib/cdp.mjs';
 import { getTokens, enumerateAll } from '../lib/rpc.mjs';
 import { readManifest, writeManifest } from '../lib/manifest.mjs';
 import { DOWNLOADS_DIR } from '../lib/config.mjs';
 import { downloadOriginal, DownloadBudgetError } from '../lib/download.mjs';
+import { checkedDownloadBytes, removeAutomaticFiles } from '../lib/downloadFiles.mjs';
 import { activeBatchItems, activeBatchPlan, needsRecovery, readBatchLimits, scanFilterPlan } from '../lib/batch.mjs';
 import { hasScanFilters, readScanFilters } from '../lib/scanFilters.mjs';
 import { isStopRequested, log, opStart, opEnd } from '../lib/sse.mjs';
@@ -37,18 +37,24 @@ export async function downloadMissingItems(cdp, tokens, manifest, albumItems, { 
   }
   const mediaKeys = new Set(albumItems.map(i => i?.[0]).filter(Boolean));
   const dedupKeys = new Set(albumItems.map(i => i?.[3]).filter(Boolean));
-  const localSize = item => {
-    if (!item.downloaded || !item.downloadedAs) return 0;
-    const stat = fs.statSync(item.downloadedAs, { throwIfNoEntry: false });
-    return stat?.isFile() ? stat.size : 0;
-  };
   const candidates = manifest.filter(i => i.consumesQuota && !i.trashedAt && !i.reuploadComplete &&
     (!filtered || i.inScanFilter) &&
     (mediaKeys.has(i.mediaKey) || (i.dedupKey && dedupKeys.has(i.dedupKey))));
-  const seen = new Set(candidates.filter(i => localSize(i) > 0).map(i => i.dedupKey || i.mediaKey));
+  const seen = new Set();
   const activeSet = new Set(active);
   let count = active.length;
-  let bytes = active.reduce((sum, i) => sum + localSize(i), 0);
+  let bytes = 0;
+  const sizes = new Map();
+  for (const item of new Set([...active, ...candidates])) {
+    if (isStopRequested()) break;
+    if (!item.downloaded || !item.downloadedAs) continue;
+    const size = await checkedDownloadBytes(item);
+    sizes.set(item, size);
+    if (size > 0) {
+      if (activeSet.has(item)) bytes += size;
+      seen.add(item.dedupKey || item.mediaKey);
+    }
+  }
   let downloaded = 0, errors = 0, deferred = 0, limited = false;
   log(`Checking downloads for ${candidates.length} quota-consuming items in ${albumIds?.length ? 'selected albums' : 'the library'}.`);
   for (const [index, item] of candidates.entries()) {
@@ -64,8 +70,8 @@ export async function downloadMissingItems(cdp, tokens, manifest, albumItems, { 
     if (item.sizeBytes > remaining) { deferred++; continue; }
     const label = item.filename || item.mediaKey;
     log(`[${index + 1}/${candidates.length}] Downloading ${label}...`);
-    let dest;
-    try { dest = await downloadOriginal(cdp, tokens, item, DOWNLOADS_DIR, undefined, remaining); }
+    let result;
+    try { result = await downloadOriginal(cdp, tokens, item, DOWNLOADS_DIR, undefined, remaining); }
     catch (err) {
       if (err instanceof DownloadBudgetError) {
         deferred++;
@@ -76,15 +82,22 @@ export async function downloadMissingItems(cdp, tokens, manifest, albumItems, { 
       log(`Could not download ${label}: ${err.message}`, 'error');
       continue;
     }
-    item.downloadedAs = dest;
+    const previous = item.automaticDownload && item.downloadedAs && !sizes.get(item) ? { ...item } : null;
+    Object.assign(item, result);
     item.downloaded = true;
     item.automaticDownload = true;
     if (batch) {
       item.downloadBatch = true;
       if (!activeSet.has(item)) count++;
-      bytes += localSize(item);
+      bytes += result.downloadFiles.reduce((sum, file) => sum + file.size, 0);
     }
     writeManifest(manifest);
+    if (previous) {
+      try { removeAutomaticFiles(previous, DOWNLOADS_DIR); }
+      catch { log(`Could not clean up the previous incomplete download for ${label}`, 'warn'); }
+    }
+    if (item.motionKind === 'unsupported-motion') log(`Saved ${label}, but its motion format is not supported for reupload`, 'warn');
+    else if (item.motionKind) log(`Saved ${label} as a Motion Photo`);
     downloaded++;
   }
   const stopped = isStopRequested();

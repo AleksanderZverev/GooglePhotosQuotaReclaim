@@ -8,6 +8,9 @@ import * as batch from '../lib/batch.mjs';
 import * as scanFilters from '../lib/scanFilters.mjs';
 import * as mediaMetadata from '../lib/mediaMetadata.mjs';
 import { manifestStats } from '../lib/manifest.mjs';
+import { checkedDownloadBytes, describeDownload } from '../lib/downloadFiles.mjs';
+import * as motionPhoto from '../lib/motionPhoto.mjs';
+import * as mediaFormat from '../lib/mediaFormat.mjs';
 
 // Run actual operation modules with in-memory manifests and mocked external I/O.
 async function load(file, overrides = {}) {
@@ -35,6 +38,10 @@ async function load(file, overrides = {}) {
     '../lib/batch.mjs': batch,
     '../lib/scanFilters.mjs': scanFilters,
     '../lib/mediaMetadata.mjs': mediaMetadata,
+    '../lib/motionPhoto.mjs': motionPhoto,
+    '../lib/mediaFormat.mjs': mediaFormat,
+    '../lib/downloadFiles.mjs': { checkedDownloadBytes },
+    '../lib/download.mjs': { verifyCloudMotion: async () => false },
     './batch.mjs': batch,
     ...overrides,
   };
@@ -367,6 +374,7 @@ test('repush requests media scanning and leaves failed scans incomplete', async 
   let failScan = true;
   const { repushStep } = await load('../steps/trashReuploadStep.mjs', {
     fs: { default: { existsSync: () => true, readFileSync: () => Buffer.alloc(4) } },
+    '../lib/downloadFiles.mjs': { checkedDownloadBytes: () => 4 },
     '../lib/manifest.mjs': { readManifest: () => manifest, writeManifest() {} },
     '../lib/adb.mjs': {
       adb() {}, checkAdb: () => true, safeName: name => name,
@@ -479,6 +487,7 @@ test('transfer failure stops new trashing, persists recovery state, and resume s
   const snapshots = [];
   const { trashReuploadStep } = await load('../steps/trashReuploadStep.mjs', {
     fs: { default: { existsSync: () => true, readFileSync: () => Buffer.alloc(4) } },
+    '../lib/downloadFiles.mjs': { checkedDownloadBytes: () => 4 },
     '../lib/manifest.mjs': {
       readManifest: () => manifest,
       writeManifest: data => snapshots.push(JSON.parse(JSON.stringify(data))),
@@ -518,6 +527,7 @@ test('Trash & Push ignores already-matched files outside the active batch', asyn
   const pushed = [];
   const { trashReuploadStep } = await load('../steps/trashReuploadStep.mjs', {
     fs: { default: { existsSync: () => true, readFileSync: () => Buffer.alloc(4) } },
+    '../lib/downloadFiles.mjs': { checkedDownloadBytes: () => 4 },
     '../lib/manifest.mjs': { readManifest: () => manifest, writeManifest() {} },
     '../lib/cdp.mjs': { connectCdp: async () => ({ close() {}, evaluate: async () => ({ status: 200 }) }) },
     '../lib/adb.mjs': {
@@ -633,4 +643,42 @@ test('pending-push statistics expose recovery even when no uploads succeeded', a
   const stats = manifestStats([{ trashedAt: 'now', downloadedAs: '/file.jpg' }]);
   assert.equal(stats.trashed, 0);
   assert.equal(stats.pendingPush, 1);
+});
+
+test('Trash & Push blocks a same-size modification to an automatic download before deletion', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gphotos-integrity-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'photo.jpg');
+  fs.writeFileSync(file, 'original');
+  const manifest = [{ mediaKey: 'photo', dedupKey: 'photo-dedup', consumesQuota: true,
+    downloaded: true, downloadedAs: file, automaticDownload: true, downloadFiles: [await describeDownload(file)] }];
+  fs.writeFileSync(file, 'modified');
+  const { trashReuploadStep } = await load('../steps/trashReuploadStep.mjs', {
+    '../lib/manifest.mjs': { readManifest: () => manifest, writeManifest() {} },
+    '../lib/cdp.mjs': { connectCdp: async () => ({ close() {}, evaluate: async () => assert.fail('cloud deletion') }) },
+  });
+  assert.match((await trashReuploadStep()).error, /missing or modified/);
+  assert.equal(manifest[0].trashedAt, undefined);
+});
+
+test('Verify keeps a quota-free still-only replacement pending until cloud motion is confirmed', async () => {
+  const item = { mediaKey: 'original', filename: 'IMG.jpg', pushedAs: 'gp-unique.MP.jpg',
+    motionKind: 'jpeg-live-photo', reuploadComplete: true, trashedAt: 'now' };
+  const qi = ['replacement', null, item.pushedAs];
+  qi[30] = [2];
+  let hasMotion = false;
+  const { verifyStep } = await load('../steps/verifyStep.mjs', {
+    '../lib/manifest.mjs': { readManifest: () => [item], writeManifest() {} },
+    '../lib/download.mjs': { verifyCloudMotion: async (_, __, replacement) => {
+      assert.equal(replacement.mediaKey, 'replacement');
+      return hasMotion;
+    } },
+    '../lib/rpc.mjs': { getTokens: async () => ({}), enumerateAll: async () => [['replacement']], batchQuotaInfo: async () => [qi] },
+  });
+  assert.equal((await verifyStep()).verified, 0);
+  assert.match(item.verifyNote, /no supported motion payload/);
+  hasMotion = true;
+  assert.equal((await verifyStep()).verified, 1);
+  assert.equal(item.newMediaKey, 'replacement');
+  assert.equal(item.verifyNote, undefined);
 });

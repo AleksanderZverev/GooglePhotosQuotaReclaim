@@ -7,6 +7,7 @@
   },
   "dependencies": {
     "exiftool-vendored": "^39.4.0",
-    "ws": "^8.21.0"
+    "ws": "^8.21.0",
+    "yauzl": "^3.4.0"
   }
 }

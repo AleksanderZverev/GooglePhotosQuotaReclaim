@@ -19,6 +19,7 @@ cd Gui && npm install && node server.mjs
 - Persist `trashedAt` before ADB push. On transfer failure stop taking new items; retries skip cloud deletion. Repush only handles incomplete transfers; `pendingPush` exposes them even when zero uploads succeeded.
 - Bounded downloads persist `batchPlan` and mark members with `downloadBatch`. Use `migrationItems()` for downstream operations. Reset blocks unfinished recovery unless explicitly forced, and deletes tracked automatic downloads only when requested.
 - `fetchEdits` requires automatic downloads and persists `metadataPlan` on the manifest. Metadata writes (`exiftool-vendored`) go to a temporary push copy only; never mutate `downloadedAs`. A write failure must not block pushing an already-trashed item.
+- Automatic downloads track `downloadFiles` with sizes and SHA-256; count and verify all retained components. Live Photo ZIPs retain the source pair and use a separate Motion JPEG as `downloadedAs`. `motionKind` gates Trash & Push and cloud verification; motion originals are never permanently deleted by Trash & Push.
 
 - **Деструктивный шаг необратим.** `opTrashReupload` удаляет фото из облака до того как Pixel сделает бэкап. Перед запуском: все файлы должны быть в `downloads/`, у всех должен быть `dedupKey`.
 - **Одна операция одновременно.** `currentOp` — модульная переменная. Все POST `/api/*` возвращают `409` если занято. Не добавляй параллельный запуск.

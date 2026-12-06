@@ -8,6 +8,9 @@ import { applyQuotaEdits, hasEdits, writeMediaMetadata } from '../lib/mediaMetad
 import { snapshotFavorites } from '../lib/favorites.mjs';
 import { adb, adbAsync, checkAdb, safeName, pixelMediaPath, scanPixelMedia } from '../lib/adb.mjs';
 import { log, opStart, opEnd, isStopRequested } from '../lib/sse.mjs';
+import { checkedDownloadBytes } from '../lib/downloadFiles.mjs';
+import { MAX_MOTION_BYTES, motionVideoOffset } from '../lib/motionPhoto.mjs';
+import { readPrefix, detectExtension, specialMotionExtension } from '../lib/mediaFormat.mjs';
 
 async function saveAlbumMembershipsForItems(cdp, tokens, manifest, itemsNeedingAlbums) {
   log(`Saving album memberships for ${itemsNeedingAlbums.length} items...`);
@@ -85,11 +88,11 @@ export async function repushStep({ concurrency = 3 } = {}) {
       opEnd('repush', true, msg);
       return { ok: true, done: 0 };
     }
-    const missing = items.filter(i => !fs.existsSync(i.downloadedAs));
-    if (missing.length) log(`Warning: ${missing.length} files missing from disk (will be skipped).`, 'warn');
-    const toPush = items.filter(i => fs.existsSync(i.downloadedAs));
+    const toPush = [];
+    for (const item of items) if (await checkedDownloadBytes(item)) toPush.push(item);
+    if (toPush.length !== items.length) log(`Warning: ${items.length - toPush.length} local downloads missing or modified (will be skipped).`, 'warn');
     if (!toPush.length) {
-      const msg = 'All files missing from disk — nothing to push';
+      const msg = 'No intact local downloads to repush';
       log(msg, 'error');
       opEnd('repush', false, msg);
       return { ok: false, error: msg };
@@ -142,27 +145,28 @@ export async function repushStep({ concurrency = 3 } = {}) {
 }
 
 export function stripExifThumbnail(buf) {
-  if (buf[0] !== 0xFF || buf[1] !== 0xD8 || buf[2] !== 0xFF || buf[3] !== 0xE0) return buf;
+  if (buf.length < 6 || buf[0] !== 0xFF || buf[1] !== 0xD8 || buf[2] !== 0xFF || buf[3] !== 0xE0) return buf;
   const app0Len = buf.readUInt16BE(4);
   const app1Off = 2 + 2 + app0Len;
-  if (buf[app1Off] !== 0xFF || buf[app1Off + 1] !== 0xE1) return buf;
+  if (app0Len < 2 || app1Off + 4 > buf.length || buf[app1Off] !== 0xFF || buf[app1Off + 1] !== 0xE1) return buf;
   const app1Len = buf.readUInt16BE(app1Off + 2);
-  if (app1Len < 1000) return buf; // маленький EXIF — thumbnail точно нет
+  const oldApp1End = app1Off + 2 + app1Len;
+  if (app1Len < 1000 || oldApp1End > buf.length || buf.toString('latin1', app1Off + 4, app1Off + 10) !== 'Exif\0\0') return buf;
   const tiffBase = app1Off + 10; // marker(2) + len(2) + "Exif\0\0"(6)
   if (buf.slice(tiffBase, tiffBase + 2).toString('ascii') !== 'MM') return buf;
   const ifd0Off = buf.readUInt32BE(tiffBase + 4);
+  if (ifd0Off < 8 || tiffBase + ifd0Off + 2 > oldApp1End) return buf;
   const count   = buf.readUInt16BE(tiffBase + ifd0Off);
   const ifd1PtrOff = tiffBase + ifd0Off + 2 + count * 12;
-  if (ifd1PtrOff + 4 > buf.length) return buf;
+  if (ifd1PtrOff + 4 > oldApp1End) return buf;
   const ifd1TiffOff = buf.readUInt32BE(ifd1PtrOff);
-  if (ifd1TiffOff === 0) return buf; // уже нет thumbnail
+  if (ifd1TiffOff < ifd1PtrOff + 4 - tiffBase || tiffBase + ifd1TiffOff >= oldApp1End) return buf;
 
   // Обрезаем APP1 прямо перед IFD1 — полностью удаляем thumbnail из файла
   const fixed = Buffer.from(buf);
   fixed.writeUInt32BE(0, ifd1PtrOff); // обнуляем указатель
   const newApp1Len  = (tiffBase - app1Off - 2) + ifd1TiffOff; // len_field(2) + Exif\0\0(6) + TIFF до IFD1
   const newApp1End  = app1Off + 2 + newApp1Len;
-  const oldApp1End  = app1Off + 2 + app1Len;
   fixed.writeUInt16BE(newApp1Len, app1Off + 2);
   return Buffer.concat([fixed.slice(0, newApp1End), fixed.slice(oldApp1End)]);
 }
@@ -171,28 +175,43 @@ async function pushPhotoToPixel(item, { writeMetadata = false } = {}) {
   const rawName = path.basename(item.downloadedAs);
   const pushName = safeName(rawName);
   const remote = pixelMediaPath(pushName);
-  const fileBuf = fs.readFileSync(item.downloadedAs);
-  const fixedBuf = stripExifThumbnail(fileBuf);
+  // Keep the Takeout thumbnail workaround for manually matched files only.
+  const fileBuf = item.automaticDownload ? null : fs.readFileSync(item.downloadedAs);
+  const fixedBuf = fileBuf && stripExifThumbnail(fileBuf);
   let tmpPath = null;
   try {
     if (writeMetadata && hasEdits(item)) {
       tmpPath = item.downloadedAs + '.tmp';
-      fs.writeFileSync(tmpPath, fixedBuf);
       try {
+        let clip;
+        if (item.motionKind) {
+          const offset = await motionVideoOffset(item.downloadedAs);
+          if (!offset || fs.statSync(item.downloadedAs).size > MAX_MOTION_BYTES) throw new Error('Motion Photo cannot be safely edited');
+          const photo = fs.readFileSync(item.downloadedAs);
+          fs.writeFileSync(tmpPath, photo.subarray(0, offset));
+          clip = photo.subarray(offset);
+        } else if (fixedBuf) fs.writeFileSync(tmpPath, fixedBuf);
+        else fs.copyFileSync(item.downloadedAs, tmpPath);
         const result = await writeMediaMetadata(tmpPath, item, { extension: path.extname(item.downloadedAs) });
+        if (clip) {
+          fs.appendFileSync(tmpPath, clip);
+          if (await motionVideoOffset(tmpPath) !== fs.statSync(tmpPath).size - clip.length) throw new Error('Metadata write would invalidate the embedded clip');
+        }
         if (result.applied) {
           item.metadataAppliedAt = new Date().toISOString();
           delete item.metadataError;
         }
       } catch (err) {
-        if (/nothing to (write|do)/i.test(err.message)) {
+        if (!item.motionKind && /nothing to (write|do)/i.test(err.message)) {
           item.metadataAppliedAt = new Date().toISOString();
           delete item.metadataError;
         } else {
           item.metadataError = err.message;
           log(`Could not apply date/GPS metadata to ${rawName}: ${err.message}`, 'warn');
-          try { fs.writeFileSync(tmpPath, fixedBuf); } catch {}
         }
+        try { fs.unlinkSync(tmpPath); } catch {}
+        if (fixedBuf !== fileBuf) fs.writeFileSync(tmpPath, fixedBuf);
+        else tmpPath = null;
       }
     } else if (fixedBuf !== fileBuf) {
       tmpPath = item.downloadedAs + '.tmp';
@@ -217,13 +236,28 @@ export async function trashReuploadStep({ mediaKeys: filterKeys, saveAlbumsFirst
   const cdp = await connectCdp();
   try {
     const manifest = readManifest();
-    const items = migrationItems(manifest).filter(i =>
+    const candidates = migrationItems(manifest).filter(i =>
       i.downloaded && i.downloadedAs && i.dedupKey && !i.reuploadComplete &&
       (filterKeys ? filterKeys.includes(i.mediaKey) : i.consumesQuota)
     );
-    const missing = items.filter(i => !fs.existsSync(i.downloadedAs));
+    // Older automatic manifests have no motion classification yet. Inspect them before
+    // deciding eligibility so an older native Motion JPEG cannot bypass the motion guard.
+    for (const item of candidates) {
+      if (!item.automaticDownload || item.downloadFiles || item.motionKind || item.trashedAt || !fs.existsSync(item.downloadedAs)) continue;
+      const ext = path.extname(item.filename || item.downloadedAs);
+      const header = await readPrefix(item.downloadedAs);
+      const offset = detectExtension(header) === '.jpg' ? await motionVideoOffset(item.downloadedAs) : null;
+      if (offset > 0) item.motionKind = 'native-motion-jpeg';
+      else if (offset === 0 || specialMotionExtension.test(ext) || /\.mp\.jpe?g$/i.test(item.filename || item.downloadedAs)) item.motionKind = 'unsupported-motion';
+    }
+    const items = candidates.filter(i => i.trashedAt || !i.motionKind ||
+      (i.motionKind !== 'unsupported-motion' && process.env.GPHOTOS_MIGRATE_MOTION === '1' &&
+        (i.motionKind !== 'heic-live-photo' || process.env.GPHOTOS_CONVERT_HEIC_LIVE === '1')));
+    if (items.length !== candidates.length) log(`Leaving ${candidates.length - items.length} motion item(s) in Google Photos (unsupported format or motion migration is disabled).`, 'warn');
+    const missing = [];
+    for (const item of items) if (!(await checkedDownloadBytes(item))) missing.push(item);
     if (missing.length > 0) {
-      const msg = `${missing.length} files missing from disk.`;
+      const msg = `${missing.length} local downloads are missing or modified. Restore them or run Download missing before trashing.`;
       log(msg, 'error');
       opEnd('trash-reupload', false, msg);
       return { ok: false, error: msg };
@@ -282,7 +316,7 @@ export async function trashReuploadStep({ mediaKeys: filterKeys, saveAlbumsFirst
             // Persist before ADB: recovery must not trash this item again after a crash.
             writeManifest(manifest);
 
-            if (emptyTrash) {
+            if (emptyTrash && !item.motionKind) {
               try {
                 await permanentDeleteFromTrash(cdp, tokens, item.dedupKey);
                 log(`  Permanently deleted from trash: ${label}`);

@@ -3,6 +3,7 @@ import { getTokens, enumerateAll, batchQuotaInfo } from '../lib/rpc.mjs';
 import { readManifest, writeManifest } from '../lib/manifest.mjs';
 import { migrationItems } from '../lib/batch.mjs';
 import { log, opStart, opEnd } from '../lib/sse.mjs';
+import { verifyCloudMotion } from '../lib/download.mjs';
 
 function buildFilenameToItemMap(items) {
   const map = new Map();
@@ -91,6 +92,21 @@ export async function verifyStep() {
           if (dk) item = dedupKeyMap.get(dk);
         }
         if (!item) continue;
+        if (item.motionKind) {
+          if (item.verified || !newMediaKey || newMediaKey === item.mediaKey || !item.pushedAs ||
+              noExt !== item.pushedAs.toLowerCase().replace(/\.[^.]+$/, '')) continue;
+          if ([0, 2].includes(qi?.[30]?.[0])) {
+            try {
+              if (!await verifyCloudMotion(cdp, tokens, { mediaKey: newMediaKey, filename: qi[2] })) {
+                item.verifyNote = 'Replacement is quota-free but has no supported motion payload';
+                continue;
+              }
+            } catch {
+              item.verifyNote = 'Could not confirm motion in the cloud replacement; retry verification';
+              continue;
+            }
+          }
+        }
         const key = applyQuotaInfo(item, qi, newMediaKey);
         if (key) {
           const newDedupKey = mediaToLcxiM.get(newMediaKey)?.[3];
