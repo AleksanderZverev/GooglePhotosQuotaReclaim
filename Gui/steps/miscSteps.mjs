@@ -3,7 +3,8 @@ import path from 'path';
 import { connectCdp } from '../lib/cdp.mjs';
 import { getTokens, enumerateAll, batchQuotaInfo } from '../lib/rpc.mjs';
 import { readManifest, writeManifest } from '../lib/manifest.mjs';
-import { adb, adbAsync, checkAdb, safeName } from '../lib/adb.mjs';
+import { migrationItems } from '../lib/batch.mjs';
+import { adb, adbAsync, checkAdb, safeName, pixelMediaPath, scanPixelMedia, shellQuote } from '../lib/adb.mjs';
 import { log, opStart, opEnd } from '../lib/sse.mjs';
 import { stripExifThumbnail } from './trashReuploadStep.mjs';
 import { DOWNLOADS_DIR } from '../lib/config.mjs';
@@ -12,9 +13,18 @@ export async function cleanupPixelStep() {
   opStart('cleanup-pixel');
   try {
     if (!checkAdb()) throw new Error('No ADB device connected');
-    log('Removing files from /sdcard/DCIM/Camera/...');
-    adb('shell rm /sdcard/DCIM/Camera/*');
-    const summary = 'Pixel camera roll cleaned.';
+    const manifest = readManifest();
+    const pushed = manifest.filter(i => i.pushedAs);
+    const names = [...new Set(migrationItems(manifest).filter(i => i.pushedAs && i.reuploadComplete && i.verified === true && !i.pixelCleanedAt).map(i => i.pushedAs))]
+      .filter(name => !pushed.some(i => i.pushedAs === name && (!i.reuploadComplete || i.verified !== true)));
+    // Validate every name before deleting anything. Never expand a wildcard on the phone.
+    const files = names.map(name => ({ name, remote: pixelMediaPath(name) }));
+    for (const { name, remote } of files) {
+      await adbAsync(['shell', `rm -f -- ${shellQuote(remote)}`]);
+      for (const item of pushed.filter(i => i.pushedAs === name)) item.pixelCleanedAt = new Date().toISOString();
+      writeManifest(manifest);
+    }
+    const summary = `Removed ${files.length} verified migration files from Pixel.`;
     log(summary, 'success');
     opEnd('cleanup-pixel', true, summary);
     return { ok: true };
@@ -29,7 +39,7 @@ export async function matchManifestStep() {
   opStart('match');
   try {
     if (!fs.existsSync(DOWNLOADS_DIR)) throw new Error(`downloads/ not found at ${DOWNLOADS_DIR}`);
-    const downloadFiles = fs.readdirSync(DOWNLOADS_DIR);
+    const downloadFiles = fs.readdirSync(DOWNLOADS_DIR, { withFileTypes: true }).filter(f => f.isFile()).map(f => f.name);
     const downloadMap = new Map(downloadFiles.map(f => [f.toLowerCase(), path.join(DOWNLOADS_DIR, f)]));
     // Map from basename-without-extension → first matching full path (for fallback)
     const downloadMapNoExt = new Map();
@@ -40,7 +50,7 @@ export async function matchManifestStep() {
     log(`${downloadFiles.length} files in downloads/`);
     const manifest = readManifest();
     let matched = 0, matchedNoExt = 0;
-    for (const item of manifest) {
+    for (const item of migrationItems(manifest)) {
       if (item.downloaded && item.downloadedAs) continue;
       const fname = item.filename?.toLowerCase();
       if (!fname) continue;
@@ -77,7 +87,7 @@ export async function matchAlbumsStep({ albumIds }) {
   const cdp = await connectCdp();
   try {
     if (!fs.existsSync(DOWNLOADS_DIR)) throw new Error(`downloads/ not found at ${DOWNLOADS_DIR}`);
-    const downloadFiles = fs.readdirSync(DOWNLOADS_DIR);
+    const downloadFiles = fs.readdirSync(DOWNLOADS_DIR, { withFileTypes: true }).filter(f => f.isFile()).map(f => f.name);
     const downloadMap = new Map(downloadFiles.map(f => [f.toLowerCase(), f]));
     log(`${downloadFiles.length} files in downloads/`);
     const tokens = await getTokens(cdp);
@@ -169,7 +179,7 @@ export async function pushFolderStep({ folderPath, concurrency = 3 } = {}) {
         const n = ++counter;
         const localPath = path.join(folderPath, fname);
         const pushName = safeName(fname);
-        const remote = `/sdcard/DCIM/Camera/${pushName}`;
+        const remote = pixelMediaPath(pushName);
         try {
           log(`[${n}/${allFiles.length}] Pushing ${fname}...`);
           let fileBuf = fs.readFileSync(localPath);
@@ -177,13 +187,11 @@ export async function pushFolderStep({ folderPath, concurrency = 3 } = {}) {
           const tmpPath = fixedBuf !== fileBuf ? localPath + '.push_tmp' : null;
           if (tmpPath) fs.writeFileSync(tmpPath, fixedBuf);
           try {
-            await adbAsync(`push "${tmpPath ?? localPath}" "${remote}"`);
+            await adbAsync(['push', tmpPath ?? localPath, remote]);
           } finally {
             if (tmpPath) fs.unlinkSync(tmpPath);
           }
-          try {
-            await adbAsync(`shell content insert --uri content://media/external/images/media --bind "_data:s:${remote}" --bind "mime_type:s:image/jpeg" --bind "_display_name:s:${pushName}"`);
-          } catch {}
+          await scanPixelMedia(pushName);
           done++;
           log(`  ✓ ${fname}`);
         } catch (err) {

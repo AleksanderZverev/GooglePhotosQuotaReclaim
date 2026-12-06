@@ -7,13 +7,15 @@ import { getTokens, listAllAlbums, clearAlbumsCache } from '../lib/rpc.mjs';
 import { readManifest, manifestStats, writeManifest } from '../lib/manifest.mjs';
 import { broadcast, log, currentOp, sseClients, requestStop } from '../lib/sse.mjs';
 import { launchChrome, deleteProfile } from '../lib/chrome.mjs';
-import { checkAdb } from '../lib/adb.mjs';
+import { checkAdb, ADB_SERVER_PORT } from '../lib/adb.mjs';
 import { CHROME_PROFILE_DIR, DOWNLOADS_DIR, MANIFEST_FILE, PORT, ADB_PATH, WORK_DIR } from '../lib/config.mjs';
 import { scanStep, scanFullStep } from '../steps/scanStep.mjs';
 import { enrichStep } from '../steps/enrichStep.mjs';
 import { restoreAlbumsStep } from '../steps/albumsStep.mjs';
 import { trashReuploadStep, repushStep } from '../steps/trashReuploadStep.mjs';
 import { verifyStep } from '../steps/verifyStep.mjs';
+import { downloadAlbumsStep } from '../steps/downloadStep.mjs';
+import { resetMigration } from '../lib/reset.mjs';
 import { cleanupPixelStep, matchManifestStep, matchAlbumsStep, switchAccountStep, pushFolderStep } from '../steps/miscSteps.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -88,6 +90,8 @@ async function handleStatusRequest(res) {
       manifest: manifestStats(readManifest()),
       currentOp,
       adbBinaryFound: fs.existsSync(ADB_PATH),
+      adbPath: ADB_PATH,
+      adbServerPort: ADB_SERVER_PORT,
       adbConnected: checkAdb(),
       workDir: WORK_DIR,
       downloadsDir: DOWNLOADS_DIR,
@@ -144,6 +148,7 @@ function handleChromeInfoRequest(res) {
 function buildOperationsMap(body) {
   return {
     '/api/scan-full':      () => scanFullStep(body),
+    '/api/download-albums': () => downloadAlbumsStep(body),
     '/api/scan':           () => scanStep(body),
     '/api/enrich':         () => enrichStep(),
     '/api/trash-reupload': () => trashReuploadStep(body),
@@ -154,12 +159,6 @@ function buildOperationsMap(body) {
     '/api/match':          () => body.albumIds?.length ? matchAlbumsStep(body) : matchManifestStep(),
     '/api/switch-account': () => body.path ? switchAccountStep(body.path) : Promise.resolve({ error: 'path required' }),
     '/api/push-folder':    () => body.folderPath ? pushFolderStep(body) : Promise.resolve({ error: 'folderPath required' }),
-    '/api/reset-manifest': () => {
-      if (fs.existsSync(MANIFEST_FILE)) fs.unlinkSync(MANIFEST_FILE);
-      broadcast('stats', manifestStats([]));
-      log('Manifest deleted.', 'warn');
-      return Promise.resolve({ ok: true });
-    },
   };
 }
 
@@ -197,6 +196,20 @@ export async function handle(req, res) {
 
   if (currentOp) {
     return json(res, { error: `Operation '${currentOp}' is running`, busy: true }, 409);
+  }
+
+  if (pathname === '/api/reset-manifest') {
+    try {
+      const removed = resetMigration(MANIFEST_FILE, DOWNLOADS_DIR, {
+        force: body?.force === true,
+        removeDownloads: body?.removeDownloads === true,
+      });
+      broadcast('stats', manifestStats([]));
+      log(`Manifest reset; removed ${removed} automatic download(s).`, 'warn');
+      return json(res, { ok: true, removed });
+    } catch (err) {
+      return json(res, { ok: false, error: err.message }, 409);
+    }
   }
 
   const ops = buildOperationsMap(body);

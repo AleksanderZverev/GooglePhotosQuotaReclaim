@@ -51,7 +51,7 @@ Gui/
 | `snAcKc` | Перечислить альбом: `[albumId, pageToken, null, null]` |
 | `E1Cajb` | Добавить в альбом: `[[mediaKeys], albumId]`, source-path=/album/{id} |
 | `w7TP3c` | Архивировать фото |
-| `F2A0H` / ds:5 HTML | Список всех альбомов (через fetch страницы /albums) |
+| `Z5xsfc` | Все страницы альбомов: `[pageToken,null,null,null,1,null,null,100,[2],5]`; ответ `[0]` = альбомы, `[1]` = следующий токен |
 
 ## Схема manifest.json
 
@@ -65,6 +65,11 @@ Gui/
   "isOriginalQuality": true,
   "isArchived": false,
   "albums": [{ "albumId": "...", "albumTitle": "..." }],
+  // — опционально при fetchEdits (автоскачивание включено):
+  "captureTime": 1556966096000,   // эффективная дата, UTC ms (fDcn4b [3])
+  "captureOffsetMs": 7200000,     // локальное смещение ms (fDcn4b [4])
+  "latitude": 48.8584,            // fDcn4b [9][0], может отсутствовать
+  "longitude": 2.2945,
   // — после шагов:
   "downloaded": true, "downloadedAs": "C:\\...\\IMG_0001.jpg",
   "pushedAs": "IMG_0001.jpg",   // имя на Pixel (уникальное)
@@ -81,6 +86,14 @@ Gui/
 - Если items в manifest имеют `isArchived: true` — нужно сканировать и архив (`enumerateAll` с `archive: true`), иначе фото не найдутся. После re-upload с Pixel архивные фото возвращаются в архив.
 - `dedupKey` может измениться после re-upload если EXIF был изменён — матчинг по `dedupKey` ненадёжен, основной способ — по имени файла через `batchQuotaInfo`.
 
+## Ручные правки даты/GPS
+
+- `fDcn4b`: `[3]` — эффективная дата в UTC ms, `[4]` — локальное смещение ms, `[9][0]` — `[latE7, lonE7]` (null, если локации нет). Локальное время = `new Date(qi[3] + qi[4])`.
+- Опция `fetchEdits` в шаге 2 требует автоскачивания. Скан сохраняет поля на новых и существующих элементах и пишет `manifest[0].metadataPlan = { write: true }`.
+- Trash & Push обновляет метаданные через `quotaInfo()` до удаления из облака; Repush использует сохранённые значения.
+- `lib/mediaMetadata.mjs` пишет во временную копию через `exiftool-vendored`: JPEG/PNG/WebP — EXIF (дата с offset, GPS), MP4/MOV — QuickTime (UTC date, ISO 6709). Оригинал `downloadedAs` не изменяется; при ошибке пишется `metadataError`, но push продолжается.
+- Verify проверяет квоту и наличие motion payload у отслеживаемых Motion Photos, но не точность метаданных или воспроизведение; проверять на пробной партии.
+
 ## Критические ограничения
 
 - **Шаг 4 необратим**: фото удаляется до бэкапа Pixel.
@@ -96,6 +109,6 @@ Gui/
 
 Симптом: APP1 сегмент > 5 КБ при том что файл — обычное JPEG без XMP.
 
-Решение реализовано в `pushPhotoToPixel` (`Gui/steps/trashReuploadStep.mjs`): функция `stripExifThumbnail` перед каждым ADB push вырезает IFD1 + thumbnail байты и пересобирает APP1. Оригинал на диске не изменяется — правка применяется только к временному файлу для передачи.
+Решение реализовано в `pushPhotoToPixel` (`Gui/steps/trashReuploadStep.mjs`): функция `stripExifThumbnail` для вручную сопоставленных файлов вырезает IFD1 + thumbnail байты и пересобирает APP1. Автоматически скачанные файлы сохраняют миниатюры. Оригинал на диске не изменяется — правка применяется только к временному файлу для передачи.
 
 Алгоритм: найти IFD1 pointer в IFD0 → запомнить TIFF-offset IFD1 → обнулить pointer → обрезать APP1 до этого offset → пересобрать JPEG.

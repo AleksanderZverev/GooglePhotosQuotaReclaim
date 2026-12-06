@@ -19,7 +19,12 @@ Server-Sent Events stream. Connect once; stays open.
 | `opStart`      | `name: string`                              | Operation begins                  |
 | `opEnd`        | `name: string`, `ok: boolean`, `summary: string` | Operation finishes           |
 
-`ManifestStats`: `{ total, quota, downloaded, enriched, albumsSaved, trashed, verified, restored }`
+`ManifestStats`: `{ total, quota, downloaded, enriched, albumsSaved, trashed, pendingPush, verified, restored, favoritesSaved, favoritesRestored, favoritesPending }`
+
+`favoritesSaved` counts originally starred items in the active scope; `favoritesRestored`
+counts completed favorite restorations; `favoritesPending` counts verified originally starred
+items awaiting restoration. `POST /api/restore-albums` restores favorites as well as albums
+and archive status, and returns `favorited` alongside `restored` and `archived`.
 
 ---
 
@@ -87,6 +92,22 @@ Runs: `opScan`
 
 ---
 
+## POST /api/scan-full
+
+Scan quota, enrich keys, and save album memberships. Pass `{ "downloadOriginals": true, "limits": { "maxItems": 500, "maxGB": 10 } }` to also prepare a bounded batch. `albumIds` is optional: omit it to include the library and archive. Whole-library scans accept optional `filters`, e.g. `{ "mediaType": "videos", "dateFrom": "2026-01-01", "dateTo": "2026-12-31" }`. Media type is `images`, `videos`, or `both` (default). Dates are inclusive capture days; omit a bound or use `""` to leave it open. Filters apply with or without automatic downloads.
+
+Set `"fetchEdits": true` together with `"downloadOriginals": true` to store Google Photos-edited capture time and coordinates on the matching entries and persist a `metadataPlan`. Trash & Push then writes them into a temporary push copy. `fetchEdits` without automatic downloads is rejected, and the option cannot be changed while an unfinished migration or active batch exists.
+
+## POST /api/download-albums
+
+Pass `{ "albumIds": ["..."] }` or `{ "scanAll": true }` to download missing originals for scanned quota-consuming items in that scope. Optional `limits` uses the same format as scan-full. With `scanAll: true`, omit `filters` to reuse the saved filters, or supply matching filters. An active batch retains its original limits and filters. The operation links completed files in the manifest and reports progress via SSE. `POST /api/stop` stops before the next file.
+
+## POST /api/reset-manifest
+
+Clear the manifest. The optional JSON booleans `force` and `removeDownloads` both default to `false`. `force: true` bypasses the unfinished-recovery check; `removeDownloads: true` deletes tracked automatic downloads, preserving manually added files. Returns `{ "ok": true, "removed": number }`, or HTTP 409 if an operation is running, recovery is blocked, or reset cannot complete.
+
+---
+
 ## POST /api/enrich
 
 Fill in missing `dedupKey` values by re-enumerating the library.
@@ -145,11 +166,19 @@ Runs: `opRestoreAlbums`
 
 ## POST /api/cleanup-pixel
 
-Remove pushed files from `/sdcard/DCIM/Camera/*` via ADB.
+Remove individual manifest-tracked, verified migration files from `/sdcard/DCIM/Camera/` via ADB. Records `pixelCleanedAt`; leaves unverified and unrelated files untouched.
 
 **Body:** `{}`
 
 Runs: `opCleanupPixel`
+
+## POST /api/repush
+
+Retry only already-trashed items with incomplete transfers. Does not trash or permanently delete cloud items, and skips completed transfers.
+
+**Body:** `{ "concurrency": 3 }` (optional; ADB commands remain serialized).
+
+The status endpoint includes `adbPath`, `adbServerPort` (the preferred port; the client may reuse 5037 when another server already sees the device), and `manifest.pendingPush` for diagnosing ADB connections and detecting recoverable transfers.
 
 ---
 

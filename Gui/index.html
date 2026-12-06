@@ -46,6 +46,7 @@ aside { grid-row: 1 / 3; border-right: 1px solid var(--border); display: flex; f
 .sidebar-header span { font-weight: 600; font-size: 13px; }
 #loadAlbumsBtn { font-size: 12px; padding: 4px 10px; margin-left: auto; }
 #albumList { flex: 1; overflow-y: auto; padding: 8px; }
+#albumFilter { margin: 8px 10px 0; min-width: 0; padding: 5px 8px; color: var(--text); background: transparent; border: 1px solid var(--border); border-radius: 6px; }
 .album-item { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 6px; cursor: pointer; user-select: none; }
 .album-item:hover { background: rgba(255,255,255,.04); }
 
@@ -75,6 +76,14 @@ input[type=checkbox].custom-chk:checked::after { content: ''; position: absolute
 .step-extra { display: flex; align-items: center; gap: 6px; margin-top: 5px; font-size: 11px; color: var(--muted); cursor: pointer; user-select: none; }
 .step-extra input.custom-chk { margin-top: 0; }
 .step-extra:hover { color: var(--text); }
+.step-number-input, .step-filter-input { margin-left: 6px; padding: 2px 4px; background: var(--surface2); border: 1px solid var(--border); border-radius: 4px; color: inherit; font-size: 12px; }
+.step-number-input { width: 48px; }
+.step-filter-input { color-scheme: dark; }
+.step-divider { border: 0; border-top: 1px solid var(--border); margin: 10px 0 7px; }
+.step-filter-group { margin: 4px 0 0; padding: 0; border: 0; min-width: 0; }
+.step-filter-group .step-extra { flex-wrap: wrap; }
+.step-filter-group:disabled { opacity: .6; }
+#max-items, #max-gb { width: 85px; }
 
 /* Pipeline */
 .section-title { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin-bottom: 10px; }
@@ -244,6 +253,7 @@ button.small { padding: 4px 12px; font-size: 12px; }
       <button class="help-btn" onclick="showPopup('albums')" title="?">?</button>
       <button class="small" id="loadAlbumsBtn" onclick="loadAlbums()">Load</button>
     </div>
+    <input id="albumFilter" type="search" placeholder="Filter albums…" aria-label="Filter albums" oninput="renderAlbums()" disabled>
     <div id="albumList"><div class="empty" id="albumListEmpty">Albums are loaded from <b>Google Photos in Chrome</b> — not from the Pixel.<br><br>Connect Chrome (green CDP badge) then click Load.</div></div>
     <div class="sidebar-footer">
       <span id="selCount"></span>
@@ -297,9 +307,40 @@ button.small { padding: 4px 12px; font-size: 12px; }
             <div class="step-desc" id="step2-desc">Find quota items · get dedupKeys · save album memberships · detect archived photos</div>
             <div class="step-stat pending" id="sstat-2">Select albums first</div>
             <label class="step-extra">
+              <input type="checkbox" class="custom-chk" id="chk-auto-download" onchange="updateButtonStates()" disabled>
+              <span id="chk-auto-download-label">Download files automatically for reuploading</span>
+            </label>
+            <label class="step-extra">
+              <input type="checkbox" class="custom-chk" id="chk-fetch-edits" disabled>
+              <span id="chk-fetch-edits-label">Fetch manual date and GPS edits (if auto-download is toggled above)</span>
+            </label>
+            <hr class="step-divider">
+            <label class="step-extra">
               <input type="checkbox" class="custom-chk" id="chk-scan-all" onchange="onScanAllChange()">
               <span id="chk-scan-all-label">Scan all library (ignore album selection)</span>
             </label>
+            <fieldset class="step-filter-group" id="library-extra-options" disabled>
+              <legend class="step-desc" id="library-extra-label">Scan all library - Extra options:</legend>
+              <label class="step-extra"><span id="max-items-label">Maximum number of files to process</span>
+                <input class="step-number-input" id="max-items" type="number" min="1" step="1">
+              </label>
+              <label class="step-extra"><span id="max-gb-label">Maximum total size to process (GB)</span>
+                <input class="step-number-input" id="max-gb" type="number" min="0.000000001" step="any">
+              </label>
+              <label class="step-extra"><span id="media-type-label">Media type</span>
+                <select class="step-filter-input" id="media-type">
+                  <option value="images" id="media-images">Images</option>
+                  <option value="videos" id="media-videos">Videos</option>
+                  <option value="both" id="media-both" selected>Both</option>
+                </select>
+              </label>
+              <div class="step-extra" role="group" aria-labelledby="date-period-label">
+                <span id="date-period-label">Date period</span>
+                <label><span id="date-from-label">From</span><input class="step-filter-input" id="date-from" type="date" min="0001-01-01" max="9999-12-31"></label>
+                <label><span id="date-to-label">To</span><input class="step-filter-input" id="date-to" type="date" min="0001-01-01" max="9999-12-31"></label>
+              </div>
+            </fieldset>
+            <div class="step-desc" id="batch-summary" hidden></div>
           </div>
           <div style="display:flex;flex-direction:column;gap:4px;flex-shrink:0">
             <button class="small primary step-btn" id="btn-scan-full" onclick="runScanFull()" disabled>Scan</button>
@@ -317,6 +358,8 @@ button.small { padding: 4px 12px; font-size: 12px; }
           </div>
           <div style="display:flex;flex-direction:column;gap:4px;flex-shrink:0">
             <button class="small primary step-btn" id="btn-match" onclick="matchAlbums()" disabled>Match</button>
+            <button class="small step-btn" id="btn-download-missing" onclick="downloadSelectedAlbums()" disabled>Download missing</button>
+            <button class="small step-btn" id="btn-stop-download" onclick="stopAlbumDownload()" hidden>Stop</button>
             <button class="small step-btn" id="btn-view-unmatched" onclick="showUnmatchedItems()" disabled>Unmatched</button>
           </div>
         </div>
@@ -333,7 +376,7 @@ button.small { padding: 4px 12px; font-size: 12px; }
             </label>
             <label class="step-extra">
               <span id="lbl-concurrency">Parallel streams:</span>
-              <input type="number" id="inp-concurrency" min="1" max="10" value="3" style="width:48px;margin-left:6px;padding:2px 4px;background:var(--surface2);border:1px solid var(--border);border-radius:4px;color:inherit;font-size:12px">
+              <input class="step-number-input" type="number" id="inp-concurrency" min="1" max="10" value="3">
             </label>
           </div>
           <div style="display:flex;flex-direction:column;gap:6px;align-items:flex-end;flex-shrink:0">
@@ -359,9 +402,10 @@ button.small { padding: 4px 12px; font-size: 12px; }
         <div class="step">
           <div class="step-num" id="snum-6">6</div>
           <div class="step-info">
-            <div class="step-name" id="step6-name">Restore Albums &amp; Archives</div>
-            <div class="step-desc" id="step6-desc">Put photos back into their original albums · re-archive photos that were archived</div>
+            <div class="step-name" id="step6-name">Restore Albums, Favorites &amp; Archives</div>
+            <div class="step-desc" id="step6-desc">Restore original albums and favorites · re-archive photos that were archived</div>
             <div class="step-stat pending" id="sstat-6">Verify first</div>
+            <div class="step-stat" id="favorites-stat" hidden></div>
           </div>
           <button class="small step-btn" id="btn-restore-albums" onclick="runOp('restore-albums')" disabled>Restore</button>
         </div>
@@ -455,6 +499,8 @@ button.small { padding: 4px 12px; font-size: 12px; }
 const API = '';
 let sse = null;
 let albums = [];
+const selectedAlbumIds = new Set();
+let albumsLoaded = false;
 let currentOp = null;
 let manifestStats = {};
 let modalDismissable = true;
@@ -477,6 +523,13 @@ const LANGS = {
     albums: 'Albums',
     albumsEmpty: 'Albums are loaded from <b>Google Photos in Chrome</b> — not from the Pixel.<br><br>Connect Chrome (green CDP badge) then click Load.',
     albumsNone: 'No albums found in this Google account.<br><small>Albums are fetched from Google Photos in Chrome.</small>',
+    albumFilter: 'Filter albums…', noAlbumMatches: 'No matching albums',
+    albumCounts: (shown, total, selected) => `${shown}/${total} shown · ${selected} selected`,
+    autoDownload: 'Download files automatically for reuploading', fetchEdits: 'Fetch manual date and GPS edits (if auto-download is toggled above)', btnDownloadMissing: 'Download missing',
+    libraryExtra: 'Scan all library - Extra options:', mediaType: 'Media type', mediaImages: 'Images', mediaVideos: 'Videos', mediaBoth: 'Both',
+    datePeriod: 'Date period', dateFrom: 'From', dateTo: 'To', dateOrder: 'From date must be on or before To date.',
+    maxItems: 'Maximum number of files to process', maxGB: 'Maximum total size to process (GB)',
+    batchSummary: (count, items, gb) => `Active batch: ${count} ready · limits: ${items ?? '—'} items / ${gb ?? '—'} GB`,
     load: 'Load',
     reload: 'Reload',
     all: 'Select all',
@@ -550,15 +603,16 @@ const LANGS = {
     btnViewUnverified: 'View',
     viewerUnverifiedTitle: 'Not yet verified (awaiting backup)',
 
-    step6Name: 'Restore Albums & Archives',
-    step6Desc: 'Put photos back into their original albums · re-archive photos that were archived',
+    step6Name: 'Restore Albums, Favorites & Archives',
+    step6Desc: 'Restore original albums and favorites · re-archive photos that were archived',
+    favoritesProgress: (done, total) => `Favorites restored: ${done}/${total}`,
     step6Pending1: 'Verify first',
     step6Pending2: (n) => `${n} items ready`,
     step6Done: (n) => `${n} items restored`,
     btnRestore: 'Restore',
 
     step7Name: 'Cleanup Pixel',
-    step7Desc: 'Remove pushed files from /sdcard/DCIM/Camera/',
+    step7Desc: 'Remove only verified migration files from /sdcard/DCIM/Camera/',
     step7Pending: 'Trash + reupload first',
     step7Ready: (n) => `${n} files on Pixel to clean`,
     btnCleanup: 'Cleanup',
@@ -594,7 +648,7 @@ const LANGS = {
       <b>2.</b> Tap <b>"Sign in"</b><br>
       <b>3.</b> Sign in with your <b>Google account</b><br><br>
       <div style="padding:8px 10px;background:rgba(251,191,36,.1);border:1px solid rgba(251,191,36,.3);border-radius:6px;font-size:12px;color:var(--warn)">⚠️ If an account is already selected — Google may immediately ask about enabling sync. Switch to the same account that was chosen in the previous step and agree to sync.</div><br>
-      Google Photos will see the new files and upload them to the cloud for free.<br><br>
+      Confirm <b>Storage Saver on Pixel 4 XL</b> (Original quality on Pixel 1) before enabling backup.<br><br>
       Wait 1–4 hours, then click <b>Verify</b> (step 5).`,
     modalAfterTrashClose: 'Got it, close',
 
@@ -612,10 +666,10 @@ All library operations (Scan, Enrich, Trash, Verify) require an active CDP conne
     adbNotFound: `ADB binary not found in adb/ folder. Download Platform Tools from https://developer.android.com/tools/releases/platform-tools and place adb.exe in the adb/ folder.`,
 
     popupAdbTitle: 'ADB — Android Debug Bridge',
-    popupAdbBody: `<b>ADB</b> is a tool for communicating with Android devices over USB. This app uses it to push photos to your Pixel 1's camera folder.<br><br>
-Google Photos on the Pixel then backs them up — and Pixel 1 has a permanent exemption that makes all uploads cost <b>zero quota</b>.<br><br>
+    popupAdbBody: `<b>ADB</b> is a tool for communicating with Android devices over USB. This app uses it to push photos and videos to your Pixel's camera folder.<br><br>
+Google Photos on Pixel 1 offers quota-free Original quality backup; Pixel 3a–5, including Pixel 4 XL, require <b>Storage Saver</b> for quota-free backup.<br><br>
 <b>Setup:</b> Download <a href="https://developer.android.com/tools/releases/platform-tools" target="_blank" style="color:var(--accent)">Platform Tools</a> and place <code>adb.exe</code> in the <code>adb/</code> folder next to this project.<br><br>
-<b>Green badge:</b> Pixel 1 is connected via USB, USB debugging is authorized in Developer Options, and ADB can see the device.<br><br>
+<b>Green badge:</b> A device is connected via USB, USB debugging is authorized, and ADB can see it. Connect only the intended Pixel.<br><br>
 ADB is only needed for the <b>Trash + Reupload</b> and <b>Cleanup Pixel</b> steps.`,
 
     popupChromeTitle: 'Why launch Chrome?',
@@ -642,7 +696,9 @@ When you click Load, the app asks Chrome to fetch your album list using the same
     profileDeleted: (p) => `Profile deleted: ${p}`,
     profileDeleteFailed: (e) => `Delete failed: ${e}`,
     manifestReset: 'Manifest reset.',
-    confirmReset: 'Delete manifest.json and reset all step states?\n\nDownloaded files will NOT be deleted.',
+    resetIntro: 'Clear the migration manifest and reset the workflow.',
+    resetForce: 'Force reset (discard unfinished recovery and album restoration records)',
+    resetDownloads: 'Remove tracked automatic downloads (keep manually added files)',
     confirmDeleteProfile: (label, dir) => `Delete Chrome profile${label}?\n${dir}\n\nMake sure Chrome is closed.`,
     gotIt: 'Got it',
     lblConcurrency: 'Parallel streams:',
@@ -665,6 +721,13 @@ When you click Load, the app asks Chrome to fetch your album list using the same
     albums: 'Альбомы',
     albumsEmpty: 'Альбомы загружаются из <b>Google Photos в Chrome</b> — не с Pixel.<br><br>Подключи Chrome (зелёный CDP) и нажми «Загрузить».',
     albumsNone: 'Альбомы не найдены в этом Google-аккаунте.<br><small>Альбомы загружаются из Google Photos в Chrome.</small>',
+    albumFilter: 'Фильтр альбомов…', noAlbumMatches: 'Нет подходящих альбомов',
+    albumCounts: (shown, total, selected) => `${shown}/${total} показано · ${selected} выбрано`,
+    autoDownload: 'Автоматически скачивать файлы для повторной загрузки', fetchEdits: 'Подтягивать вручную заданные дату и GPS (если выше включено автоскачивание)', btnDownloadMissing: 'Скачать недостающие',
+    libraryExtra: 'Вся библиотека — дополнительные параметры:', mediaType: 'Тип файлов', mediaImages: 'Изображения', mediaVideos: 'Видео', mediaBoth: 'Оба',
+    datePeriod: 'Период съёмки', dateFrom: 'С', dateTo: 'По', dateOrder: 'Начальная дата должна быть не позже конечной.',
+    maxItems: 'Максимальное количество файлов для обработки', maxGB: 'Максимальный общий размер для обработки (ГБ)',
+    batchSummary: (count, items, gb) => `Текущая партия: ${count} готово · лимиты: ${items ?? '—'} файлов / ${gb ?? '—'} ГБ`,
     load: 'Загрузить',
     reload: 'Обновить',
     all: 'Выбрать все',
@@ -738,8 +801,9 @@ When you click Load, the app asks Chrome to fetch your album list using the same
     btnViewUnverified: 'Смотреть',
     viewerUnverifiedTitle: 'Не проверены (ожидают бэкап)',
 
-    step6Name: 'Восстановить альбомы и архив',
-    step6Desc: 'Вернуть фото в исходные альбомы · заархивировать фото, которые были в архиве',
+    step6Name: 'Восстановить альбомы, избранное и архив',
+    step6Desc: 'Восстановить исходные альбомы и избранное · вернуть архивные фото в архив',
+    favoritesProgress: (done, total) => `Избранное восстановлено: ${done}/${total}`,
     step6Pending1: 'Сначала проверь',
     step6Pending2: (n) => `Готово: ${n} элементов`,
     step6Done: (n) => `Восстановлено: ${n}`,
@@ -830,7 +894,9 @@ ADB нужен только для шагов <b>Удалить + залить</
     profileDeleted: (p) => `Профиль удалён: ${p}`,
     profileDeleteFailed: (e) => `Ошибка удаления: ${e}`,
     manifestReset: 'Манифест сброшен.',
-    confirmReset: 'Удалить manifest.json и сбросить все шаги?\n\nСкачанные файлы удалены не будут.',
+    resetIntro: 'Очистить манифест миграции и сбросить этапы.',
+    resetForce: 'Принудительный сброс (удалить данные незавершённого восстановления файлов и альбомов)',
+    resetDownloads: 'Удалить учтённые автоматические загрузки (сохранить добавленные вручную файлы)',
     confirmDeleteProfile: (label, dir) => `Удалить профиль Chrome${label}?\n${dir}\n\nУбедись, что Chrome закрыт.`,
     gotIt: 'Понял',
     lblConcurrency: 'Параллельных потоков:',
@@ -853,6 +919,13 @@ ADB нужен только для шагов <b>Удалить + залить</
     albums: '相簿',
     albumsEmpty: '相簿是從 <b>Chrome 裡的 Google 相簿</b> 載入，不是從 Pixel。<br><br>請先連上 Chrome（CDP 徽章變綠），再按「載入」。',
     albumsNone: '此 Google 帳戶沒有相簿。<br><small>相簿是從 Chrome 裡的 Google 相簿取得。</small>',
+    albumFilter: '篩選相簿…', noAlbumMatches: '沒有符合的相簿',
+    albumCounts: (shown, total, selected) => `顯示 ${shown}/${total} · 已選 ${selected}`,
+    autoDownload: '自動下載檔案以重新上傳', fetchEdits: '取得手動設定的日期與 GPS（需開啟上方的自動下載）', btnDownloadMissing: '下載缺少的檔案',
+    libraryExtra: '掃描完整相片庫－其他選項：', mediaType: '媒體類型', mediaImages: '圖片', mediaVideos: '影片', mediaBoth: '兩者',
+    datePeriod: '日期範圍', dateFrom: '從', dateTo: '到', dateOrder: '開始日期不得晚於結束日期。',
+    maxItems: '要處理的檔案數量上限', maxGB: '要處理的總容量上限 (GB)',
+    batchSummary: (count, items, gb) => `目前批次：${count} 個就緒 · 上限：${items ?? '—'} 個 / ${gb ?? '—'} GB`,
     load: '載入',
     reload: '重新載入',
     all: '全選',
@@ -926,8 +999,9 @@ ADB нужен только для шагов <b>Удалить + залить</
     btnViewUnverified: '檢視',
     viewerUnverifiedTitle: '尚未驗證（等待備份）',
 
-    step6Name: '還原相簿與封存',
-    step6Desc: '把照片放回原本的相簿 · 將原本已封存的照片重新封存',
+    step6Name: '還原相簿、最愛與封存',
+    step6Desc: '還原原本的相簿與最愛 · 將原本已封存的照片重新封存',
+    favoritesProgress: (done, total) => `已還原最愛：${done}/${total}`,
     step6Pending1: '請先驗證',
     step6Pending2: (n) => `${n} 個項目就緒`,
     step6Done: (n) => `已還原 ${n} 個項目`,
@@ -1018,7 +1092,9 @@ Pixel 上的 Google 相簿接著會備份這些檔案——而 Pixel 1 有永久
     profileDeleted: (p) => `已刪除設定檔：${p}`,
     profileDeleteFailed: (e) => `刪除失敗：${e}`,
     manifestReset: '清單已重設。',
-    confirmReset: '要刪除 manifest.json 並重設所有步驟狀態嗎？\n\n已下載的檔案不會被刪除。',
+    resetIntro: '清除遷移清單並重設流程。',
+    resetForce: '強制重設（捨棄尚未完成的檔案與相簿還原記錄）',
+    resetDownloads: '移除已記錄的自動下載檔案（保留手動加入的檔案）',
     confirmDeleteProfile: (label, dir) => `要刪除 Chrome 設定檔${label}嗎？\n${dir}\n\n請先關閉 Chrome。`,
     gotIt: '知道了',
     lblConcurrency: '平行串流數：',
@@ -1041,6 +1117,13 @@ Pixel 上的 Google 相簿接著會備份這些檔案——而 Pixel 1 有永久
     albums: '相册',
     albumsEmpty: '相册从 <b>Chrome 中的 Google 相册</b> 加载，而不是从 Pixel。<br><br>请先连接 Chrome（CDP 徽章变绿），再点击“加载”。',
     albumsNone: '此 Google 帐号没有相册。<br><small>相册从 Chrome 中的 Google 相册获取。</small>',
+    albumFilter: '筛选相册…', noAlbumMatches: '没有匹配的相册',
+    albumCounts: (shown, total, selected) => `显示 ${shown}/${total} · 已选 ${selected}`,
+    autoDownload: '自动下载文件以重新上传', fetchEdits: '获取手动设置的日期和 GPS（需开启上方的自动下载）', btnDownloadMissing: '下载缺少的文件',
+    libraryExtra: '扫描整个照片库－其他选项：', mediaType: '媒体类型', mediaImages: '图片', mediaVideos: '视频', mediaBoth: '两者',
+    datePeriod: '日期范围', dateFrom: '从', dateTo: '到', dateOrder: '开始日期不得晚于结束日期。',
+    maxItems: '要处理的文件数量上限', maxGB: '要处理的总容量上限 (GB)',
+    batchSummary: (count, items, gb) => `当前批次：${count} 个就绪 · 上限：${items ?? '—'} 个 / ${gb ?? '—'} GB`,
     load: '加载',
     reload: '重新加载',
     all: '全选',
@@ -1114,8 +1197,9 @@ Pixel 上的 Google 相簿接著會備份這些檔案——而 Pixel 1 有永久
     btnViewUnverified: '查看',
     viewerUnverifiedTitle: '尚未验证（等待备份）',
 
-    step6Name: '还原相册与归档',
-    step6Desc: '把照片放回原来的相册 · 将原本已归档的照片重新归档',
+    step6Name: '还原相册、收藏与归档',
+    step6Desc: '还原原来的相册与收藏 · 将原本已归档的照片重新归档',
+    favoritesProgress: (done, total) => `已还原收藏：${done}/${total}`,
     step6Pending1: '请先验证',
     step6Pending2: (n) => `${n} 个项目就绪`,
     step6Done: (n) => `已还原 ${n} 个项目`,
@@ -1206,7 +1290,9 @@ Pixel 上的 Google 相册接着会备份这些文件——而 Pixel 1 有永久
     profileDeleted: (p) => `已删除配置文件：${p}`,
     profileDeleteFailed: (e) => `删除失败：${e}`,
     manifestReset: '清单已重置。',
-    confirmReset: '要删除 manifest.json 并重置所有步骤状态吗？\n\n已下载的文件不会被删除。',
+    resetIntro: '清除迁移清单并重置流程。',
+    resetForce: '强制重置（丢弃尚未完成的文件和相册恢复记录）',
+    resetDownloads: '移除已记录的自动下载文件（保留手动添加的文件）',
     confirmDeleteProfile: (label, dir) => `要删除 Chrome 配置文件${label}吗？\n${dir}\n\n请先关闭 Chrome。`,
     gotIt: '知道了',
     lblConcurrency: '并行流数：',
@@ -1229,6 +1315,13 @@ Pixel 上的 Google 相册接着会备份这些文件——而 Pixel 1 有永久
     albums: 'アルバム',
     albumsEmpty: 'アルバムは Pixel からではなく、<b>Chrome 内の Google フォト</b> から読み込みます。<br><br>Chrome を接続して（CDP バッジが緑）、「読み込み」を押してください。',
     albumsNone: 'この Google アカウントにアルバムはありません。<br><small>アルバムは Chrome 内の Google フォトから取得します。</small>',
+    albumFilter: 'アルバムを絞り込む…', noAlbumMatches: '一致するアルバムがありません',
+    albumCounts: (shown, total, selected) => `${shown}/${total} 件表示 · ${selected} 件選択`,
+    autoDownload: '再アップロード用のファイルを自動でダウンロード', fetchEdits: '手動で設定した日付と GPS を取得（上の自動ダウンロードが有効な場合）', btnDownloadMissing: '未取得分をダウンロード',
+    libraryExtra: 'ライブラリ全体をスキャン — 追加オプション：', mediaType: 'メディアの種類', mediaImages: '画像', mediaVideos: '動画', mediaBoth: '両方',
+    datePeriod: '日付範囲', dateFrom: '開始', dateTo: '終了', dateOrder: '開始日は終了日以前にしてください。',
+    maxItems: '処理するファイル数の上限', maxGB: '処理する合計サイズの上限 (GB)',
+    batchSummary: (count, items, gb) => `現在のバッチ: ${count} 件準備済み · 上限: ${items ?? '—'} 件 / ${gb ?? '—'} GB`,
     load: '読み込み',
     reload: '再読み込み',
     all: 'すべて選択',
@@ -1302,8 +1395,9 @@ Pixel 上的 Google 相册接着会备份这些文件——而 Pixel 1 有永久
     btnViewUnverified: '表示',
     viewerUnverifiedTitle: '未確認（バックアップ待ち）',
 
-    step6Name: 'アルバムとアーカイブを復元',
-    step6Desc: '写真を元のアルバムに戻す · 以前アーカイブされていた写真を再アーカイブ',
+    step6Name: 'アルバム・お気に入り・アーカイブを復元',
+    step6Desc: '元のアルバムとお気に入りを復元 · アーカイブ済みの写真を再アーカイブ',
+    favoritesProgress: (done, total) => `お気に入りを復元：${done}/${total}`,
     step6Pending1: '先に確認してください',
     step6Pending2: (n) => `${n} 件の準備完了`,
     step6Done: (n) => `${n} 件を復元済み`,
@@ -1394,7 +1488,9 @@ ADB が必要なのは <b>ゴミ箱へ移動して再アップロード</b> と 
     profileDeleted: (p) => `プロファイルを削除しました：${p}`,
     profileDeleteFailed: (e) => `削除に失敗：${e}`,
     manifestReset: 'マニフェストをリセットしました。',
-    confirmReset: 'manifest.json を削除し、すべてのステップ状態をリセットしますか？\n\nダウンロード済みファイルは削除されません。',
+    resetIntro: '移行マニフェストを消去し、手順をリセットします。',
+    resetForce: '強制リセット（未完了のファイルとアルバムの復元記録を破棄）',
+    resetDownloads: '記録された自動ダウンロードを削除（手動で追加したファイルは保持）',
     confirmDeleteProfile: (label, dir) => `Chrome プロファイル${label}を削除しますか？\n${dir}\n\nChrome を閉じてから実行してください。`,
     gotIt: '了解',
     lblConcurrency: '並列ストリーム：',
@@ -1553,6 +1649,21 @@ function applyLang() {
   setText('btn-view-scanned', t('btnViewScanned'));
   setText('chk-scan-all-label', t('chkScanAll'));
   setText('btn-match', t('btnMatch'));
+  setText('btn-download-missing', t('btnDownloadMissing'));
+  setText('btn-stop-download', t('btnStop'));
+  setText('chk-auto-download-label', t('autoDownload'));
+  setText('chk-fetch-edits-label', t('fetchEdits'));
+  setText('max-items-label', t('maxItems'));
+  setText('max-gb-label', t('maxGB'));
+  for (const [id, key] of Object.entries({
+    'library-extra-label': 'libraryExtra', 'media-type-label': 'mediaType', 'media-images': 'mediaImages',
+    'media-videos': 'mediaVideos', 'media-both': 'mediaBoth', 'date-period-label': 'datePeriod',
+    'date-from-label': 'dateFrom', 'date-to-label': 'dateTo',
+  })) setText(id, t(key));
+  const filter = document.getElementById('albumFilter');
+  filter.placeholder = t('albumFilter');
+  filter.setAttribute('aria-label', t('albumFilter'));
+  if (albumsLoaded) renderAlbums();
   setText('btn-view-unmatched', t('btnViewUnmatched'));
   setText('viewer-close-btn', t('viewerClose'));
   const vsearch = document.getElementById('viewer-search');
@@ -1588,7 +1699,7 @@ function applyLang() {
   setText('log-title', t('logTitle'));
   setText('btn-clear-log', t('logClear'));
 
-  if (!albums.length) {
+  if (!albumsLoaded) {
     const list = document.getElementById('albumList');
     if (list) list.innerHTML = `<div class="empty">${t('albumsEmpty')}</div>`;
   }
@@ -1659,7 +1770,7 @@ function connectSSE() {
       if (msg.summary) appendLog(msg.ok ? `✓ ${msg.name}: ${msg.summary}` : `✗ ${msg.name}: ${msg.summary}`, msg.ok ? 'success' : 'error');
       if (msg.name === 'trash-reupload' && awaitingPixelRestore) {
         awaitingPixelRestore = false;
-        showModal({
+        if (msg.ok) showModal({
           title: t('modalAfterTrashTitle'),
           body: t('modalAfterTrashBody'),
           buttons: [{ text: t('modalAfterTrashClose'), cls: 'primary', action: () => {} }],
@@ -1681,6 +1792,7 @@ function connectSSE() {
 
 const OP_TO_STEP = {
   'scan-full': 2,
+  'download-albums': 3,
   'match': 3,
   'trash-reupload': 4,
   'verify': 5,
@@ -1738,6 +1850,16 @@ async function refreshStatus() {
 
 function updateStats(s) {
   if (!s) return;
+  if (s.filters && JSON.stringify(s.filters) !== JSON.stringify(manifestStats.filters)) {
+    document.getElementById('chk-scan-all').checked = true;
+    document.getElementById('media-type').value = s.filters.mediaType;
+    document.getElementById('date-from').value = s.filters.dateFrom;
+    document.getElementById('date-to').value = s.filters.dateTo;
+  }
+  if (s.metadataEdits !== manifestStats.metadataEdits) {
+    const edits = document.getElementById('chk-fetch-edits');
+    if (edits) edits.checked = Boolean(s.metadataEdits);
+  }
   manifestStats = s;
   const set = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val ?? '—'; };
   set('sTotal', s.total);
@@ -1771,10 +1893,13 @@ function updateStepDoneFromStats(s) {
   if ((s.downloaded ?? 0) > 0 && s.downloaded >= s.quota) markDone(3);
   if ((s.trashed ?? 0) > 0) markDone(4);
   if ((s.verified ?? 0) > 0) markDone(5);
-  if ((s.restored ?? 0) > 0) markDone(6);
+  if (((s.restored ?? 0) > 0 || (s.favoritesRestored ?? 0) > 0) && !(s.favoritesPending > 0)) markDone(6);
 }
 
 function updateStepStats(s) {
+  const batchSummary = document.getElementById('batch-summary');
+  batchSummary.hidden = !s.batch;
+  if (s.batch) batchSummary.textContent = t('batchSummary', s.downloaded, s.batch.maxItems, s.batch.maxBytes == null ? null : s.batch.maxBytes / 1e9);
   const setStat = (id, text, cls = '') => {
     const el = document.getElementById(id);
     if (!el) return;
@@ -1807,8 +1932,14 @@ function updateStepStats(s) {
   else setStat('sstat-5', t('step5Pending1'), 'pending');
 
   if (s.restored > 0) setStat('sstat-6', t('step6Done', s.restored));
+  else if (s.favoritesRestored > 0 && !s.favoritesPending) setStat('sstat-6', t('favoritesProgress', s.favoritesRestored, s.favoritesSaved));
   else if (s.verified > 0) setStat('sstat-6', t('step6Pending2', s.verified));
   else setStat('sstat-6', t('step6Pending1'), 'pending');
+
+  const favoritesStat = document.getElementById('favorites-stat');
+  favoritesStat.hidden = !(s.favoritesSaved > 0);
+  favoritesStat.textContent = t('favoritesProgress', s.favoritesRestored ?? 0, s.favoritesSaved ?? 0);
+  favoritesStat.className = `step-stat${s.favoritesPending > 0 ? ' warn' : ''}`;
 
   if (s.trashed > 0) setStat('sstat-7', t('step7Ready', s.trashed));
   else setStat('sstat-7', t('step7Pending'), 'pending');
@@ -1827,12 +1958,28 @@ function updateButtonStates() {
 
   setBtn('btn-scan-full', scanAll || sel.length > 0);
   setBtn('btn-view-scanned', (s.quota ?? 0) > 0);
-  setBtn('btn-match', (s.quota ?? 0) > 0);
+  setBtn('btn-reset', true);
+  setBtn('btn-match', !s.batch && (s.quota ?? 0) > 0);
+  setBtn('btn-download-missing', (scanAll || sel.length > 0) && ((s.quota ?? 0) > 0 || !!s.batch) && !(s.batch && (s.trashed || s.pendingPush)));
+  setBtn('chk-auto-download', scanAll || sel.length > 0);
+  setBtn('chk-fetch-edits', document.getElementById('chk-auto-download').checked &&
+    !s.batch && (scanAll || sel.length > 0));
+  setBtn('chk-scan-all', !(s.batch && s.filters));
+  setBtn('library-extra-options', scanAll);
+  for (const id of ['media-type', 'date-from', 'date-to']) setBtn(id, scanAll && !s.batch);
+  for (const [id, value] of [['max-items', s.batch?.maxItems], ['max-gb', s.batch?.maxBytes == null ? null : s.batch.maxBytes / 1e9]]) {
+    setBtn(id, scanAll && !s.batch);
+    if (s.batch) document.getElementById(id).value = value ?? '';
+  }
+  const stopDownload = document.getElementById('btn-stop-download');
+  stopDownload.hidden = currentOp !== 'download-albums' &&
+    !(currentOp === 'scan-full' && document.getElementById('chk-auto-download').checked);
+  if (stopDownload.hidden) stopDownload.disabled = false;
   setBtn('btn-view-unmatched', (s.quota ?? 0) > 0);
   setBtn('btn-trash-reupload', (s.downloaded ?? 0) > 0);
   const repushBtn = document.getElementById('btn-repush');
   if (repushBtn) {
-    const showRepush = (s.trashed ?? 0) > 0;
+    const showRepush = (s.pendingPush ?? 0) > 0;
     repushBtn.style.display = showRepush ? 'inline-block' : 'none';
     repushBtn.disabled = busy || !showRepush;
   }
@@ -1881,16 +2028,16 @@ async function loadAlbums() {
   btn.disabled = true;
   try {
     const r = await fetch(`${API}/api/albums`).then(r => r.json());
-    if (r.error) {
-      document.getElementById('albumList').innerHTML = `<div class="empty" style="color:var(--error)">${r.error}</div>`;
-      appendLog(t('albumsError', r.error), 'error');
-      return;
-    }
+    if (r.error) throw new Error(r.error);
     albums = r.albums || [];
+    const available = new Set(albums.map(a => a.albumId));
+    for (const id of selectedAlbumIds) if (!available.has(id)) selectedAlbumIds.delete(id);
+    albumsLoaded = true;
+    document.getElementById('albumFilter').disabled = false;
     renderAlbums();
     appendLog(t('albumsLoaded', albums.length), 'success');
   } catch (err) {
-    document.getElementById('albumList').innerHTML = `<div class="empty" style="color:var(--error)">${t('albumsFailed', err.message)}</div>`;
+    if (!albumsLoaded) document.getElementById('albumList').innerHTML = `<div class="empty" style="color:var(--error)">${escHtml(t('albumsFailed', err.message))}</div>`;
     appendLog(t('albumsFailed', err.message), 'error');
   } finally {
     delete btn.dataset.loading;
@@ -1899,13 +2046,20 @@ async function loadAlbums() {
   }
 }
 
+function visibleAlbums() {
+  const query = document.getElementById('albumFilter').value.trim().toLocaleLowerCase();
+  return albums.filter(a => a.title.toLocaleLowerCase().includes(query));
+}
+
 function renderAlbums() {
   const list = document.getElementById('albumList');
-  if (!albums.length) {
-    list.innerHTML = `<div class="empty">${t('albumsNone')}</div>`;
+  const visible = visibleAlbums();
+  if (!visible.length) {
+    list.innerHTML = `<div class="empty">${t(albums.length ? 'noAlbumMatches' : 'albumsNone')}</div>`;
+    onAlbumChange();
     return;
   }
-  list.innerHTML = albums.map(a => {
+  list.innerHTML = visible.map(a => {
     let countHtml = '';
     if (a.quotaCount > 0) {
       const nonQuota = a.count != null ? a.count - a.quotaCount : null;
@@ -1914,34 +2068,35 @@ function renderAlbums() {
       countHtml = `<span class="album-count">${a.count}</span>`;
     }
     return `
-    <label class="album-item" for="alb-${a.albumId}">
-      <input type="checkbox" class="custom-chk" id="alb-${a.albumId}" value="${a.albumId}" onchange="onAlbumChange()">
-      <span class="album-name" title="${a.title}">${a.title}</span>
+    <label class="album-item" for="alb-${escHtml(a.albumId)}">
+      <input type="checkbox" class="custom-chk" id="alb-${escHtml(a.albumId)}" value="${escHtml(a.albumId)}" ${selectedAlbumIds.has(a.albumId) ? 'checked' : ''} onchange="setAlbumSelected(this.value, this.checked)">
+      <span class="album-name" title="${escHtml(a.title)}">${escHtml(a.title)}</span>
       ${countHtml}
     </label>`;
   }).join('');
   onAlbumChange();
 }
 
-function toggleAlbum(id) {
-  const cb = document.getElementById(`alb-${id}`);
-  if (cb) { cb.checked = !cb.checked; onAlbumChange(); }
+function setAlbumSelected(id, checked) {
+  if (checked) selectedAlbumIds.add(id);
+  else selectedAlbumIds.delete(id);
+  onAlbumChange();
 }
 
 function onAlbumChange() {
   const sel = getSelectedAlbumIds();
   const selCountEl = document.getElementById('selCount');
-  selCountEl.textContent = sel.length > 0 ? t('selectedCount', sel.length) : '';
+  selCountEl.textContent = albumsLoaded ? t('albumCounts', visibleAlbums().length, albums.length, sel.length) : '';
   updateStepStats(manifestStats);
   updateButtonStates();
 }
 
 function getSelectedAlbumIds() {
-  return Array.from(document.querySelectorAll('#albumList input[type=checkbox]:checked')).map(c => c.value);
+  return [...selectedAlbumIds];
 }
 
-function selectAll() { document.querySelectorAll('#albumList input[type=checkbox]').forEach(c => c.checked = true); onAlbumChange(); }
-function selectNone() { document.querySelectorAll('#albumList input[type=checkbox]').forEach(c => c.checked = false); onAlbumChange(); }
+function selectAll() { for (const a of visibleAlbums()) selectedAlbumIds.add(a.albumId); renderAlbums(); }
+function selectNone() { for (const a of visibleAlbums()) selectedAlbumIds.delete(a.albumId); renderAlbums(); }
 
 // ── Operations ────────────────────────────────────────────────────────────────
 
@@ -1960,8 +2115,53 @@ async function runScanFull() {
   const scanAll = document.getElementById('chk-scan-all').checked;
   const ids = getSelectedAlbumIds();
   if (!scanAll && !ids.length) return;
-  const r = await post('/api/scan-full', scanAll ? {} : { albumIds: ids });
+  const downloadOriginals = document.getElementById('chk-auto-download').checked;
+  const fetchEdits = downloadOriginals && document.getElementById('chk-fetch-edits').checked;
+  const limits = scanAll && downloadOriginals ? downloadLimits() : {};
+  const filters = scanAll ? libraryFilters() : {};
+  if (!limits || !filters) return;
+  const r = await post('/api/scan-full', { ...(scanAll ? {} : { albumIds: ids }), downloadOriginals, fetchEdits, limits, filters });
   if (r.error) appendLog(`Error: ${r.error}`, 'error');
+}
+
+async function downloadSelectedAlbums() {
+  const albumIds = getSelectedAlbumIds();
+  const scanAll = document.getElementById('chk-scan-all').checked;
+  if (currentOp || (!scanAll && !albumIds.length)) return;
+  const limits = scanAll ? downloadLimits() : {};
+  const filters = scanAll ? libraryFilters() : {};
+  if (!limits || !filters) return;
+  const r = await post('/api/download-albums', { albumIds, scanAll, limits, filters });
+  if (r.error) appendLog(`Error: ${r.error}`, 'error');
+}
+
+function downloadLimits() {
+  if (manifestStats.batch) return {}; // Resume with the exact persisted byte limit.
+  const limits = {};
+  for (const [key, id] of [['maxItems', 'max-items'], ['maxGB', 'max-gb']]) {
+    const field = document.getElementById(id);
+    if (!field.reportValidity()) return null;
+    if (field.value !== '') limits[key] = field.valueAsNumber;
+  }
+  return limits;
+}
+
+function libraryFilters() {
+  const from = document.getElementById('date-from');
+  const to = document.getElementById('date-to');
+  if (!from.reportValidity() || !to.reportValidity()) return null;
+  if (from.value && to.value && from.value > to.value) {
+    appendLog(t('dateOrder'), 'error');
+    return null;
+  }
+  return { mediaType: document.getElementById('media-type').value, dateFrom: from.value, dateTo: to.value };
+}
+
+async function stopAlbumDownload() {
+  const button = document.getElementById('btn-stop-download');
+  button.disabled = true;
+  try { await post('/api/stop'); }
+  catch (err) { button.disabled = false; appendLog(err.message, 'error'); }
 }
 
 function onScanAllChange() {
@@ -1982,7 +2182,7 @@ async function runTrashReupload() {
       { text: t('modalTrashConfirm'), cls: 'primary danger', action: async () => {
         awaitingPixelRestore = true;
         const r = await post('/api/trash-reupload', { emptyTrash, concurrency });
-        if (r.error) appendLog(`Error: ${r.error}`, 'error');
+        if (r.error) { awaitingPixelRestore = false; appendLog(`Error: ${r.error}`, 'error'); }
       }},
     ],
   });
@@ -2006,10 +2206,34 @@ async function matchAlbums() {
   if (r.error) appendLog(`Error: ${r.error}`, 'error');
 }
 
-async function resetManifest() {
-  if (!confirm(t('confirmReset'))) return;
-  await post('/api/reset-manifest');
-  manifestStats = {};
+function resetManifest({ force = false, removeDownloads = false, error = '' } = {}) {
+  if (currentOp) return;
+  showModal({
+    title: t('reset'),
+    body: `<p>${escHtml(t('resetIntro'))}</p>
+      <label class="step-extra"><input id="reset-force" type="checkbox" ${force ? 'checked' : ''}> ${escHtml(t('resetForce'))}</label>
+      <label class="step-extra"><input id="reset-downloads" type="checkbox" ${removeDownloads ? 'checked' : ''}> ${escHtml(t('resetDownloads'))}</label>
+      ${error ? `<p role="alert" style="color:var(--error)">${escHtml(error)}</p>` : ''}`,
+    buttons: [
+      { text: t('modalTrashCancel') },
+      { text: t('reset'), cls: 'danger', action: () => submitReset({
+        force: document.getElementById('reset-force').checked,
+        removeDownloads: document.getElementById('reset-downloads').checked,
+      }) },
+    ],
+  });
+}
+
+async function submitReset(options) {
+  try {
+    const result = await post('/api/reset-manifest', options);
+    if (!result.ok) throw new Error(result.error);
+  } catch (err) {
+    appendLog(err.message, 'error');
+    resetManifest({ ...options, error: err.message });
+    return;
+  }
+  updateStats({});
   for (let n = 2; n <= 7; n++) {
     const el = document.getElementById(`snum-${n}`);
     if (el) { el.className = 'step-num'; el.textContent = String(n); }
@@ -2079,21 +2303,27 @@ function clearLog() { document.getElementById('logOutput').innerHTML = ''; }
 
 let _viewerItems = [];
 
+function viewerScope({ manifest = [], stats = {} }) {
+  if (stats.batch) return manifest.filter(i => i.downloadBatch);
+  if (stats.filters) return manifest.filter(i => i.inScanFilter);
+  return manifest;
+}
+
 async function showScannedItems() {
   const r = await fetch(`${API}/api/manifest`).then(r => r.json());
-  const items = (r.manifest || []).filter(i => i.consumesQuota);
+  const items = viewerScope(r).filter(i => i.consumesQuota);
   openViewer(t('viewerScannedTitle'), items);
 }
 
 async function showUnmatchedItems() {
   const r = await fetch(`${API}/api/manifest`).then(r => r.json());
-  const items = (r.manifest || []).filter(i => i.consumesQuota && !i.downloaded);
+  const items = viewerScope(r).filter(i => i.consumesQuota && !i.downloaded);
   openViewer(t('viewerUnmatchedTitle'), items);
 }
 
 async function showUnverifiedItems() {
   const r = await fetch(`${API}/api/manifest`).then(r => r.json());
-  const items = (r.manifest || []).filter(i => i.reuploadComplete && !i.verified);
+  const items = viewerScope(r).filter(i => i.reuploadComplete && !i.verified);
   openViewer(t('viewerUnverifiedTitle'), items);
 }
 

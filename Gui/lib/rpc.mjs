@@ -118,6 +118,86 @@ export async function batchQuotaInfo(cdp, tokens, mediaKeys) {
   return results;
 }
 
+export async function quotaInfo(cdp, tokens, mediaKey) {
+  if (!mediaKey) return null;
+  const results = await batchQuotaInfo(cdp, tokens, [mediaKey]);
+  return results.find(qi => qi?.[0] === mediaKey) ?? results[0] ?? null;
+}
+
+export async function listTrashItems(cdp, tokens) {
+  const prefix = tokens.path.match(/^\/u\/\d+/)?.[0] ?? '';
+  const items = [];
+  const seen = new Set();
+  let pageToken = null;
+  do {
+    const data = await callRpc(cdp, 'zy0IHe', [pageToken], tokens, { sourcePath: `${prefix}/trash` });
+    if (!Array.isArray(data) || (data[0] != null && !Array.isArray(data[0])) ||
+        (data[1] != null && typeof data[1] !== 'string')) throw new Error('Invalid Google Photos Trash page');
+    for (const row of data[0] ?? []) {
+      if (typeof row?.[0] !== 'string' || typeof row?.[3] !== 'string') throw new Error('Invalid Google Photos Trash item');
+      items.push(row);
+    }
+    pageToken = data[1] || null;
+    if (pageToken && seen.has(pageToken)) throw new Error('Repeated Google Photos Trash page token');
+    seen.add(pageToken);
+  } while (pageToken);
+  return items;
+}
+
+export async function listFavoriteItems(cdp, tokens) {
+  const items = [];
+  const seenTokens = new Set();
+  const prefix = tokens.path.match(/^(\/u\/\d+)/)?.[0] ?? '';
+  let pageToken = null;
+  do {
+    const result = await callRpc(cdp, 'EzkLib', ['Favorites', [[5, '8', 0, 9]], pageToken],
+      tokens, { sourcePath: `${prefix}/favorites` });
+    if (Array.isArray(result) && result.length === 0) break;
+    if (!Array.isArray(result?.[0]) ||
+        (result[1] != null && typeof result[1] !== 'string')) {
+      throw new Error('Favorites lookup: invalid page response');
+    }
+    for (const item of result[0]) {
+      if (!Array.isArray(item) || typeof item[0] !== 'string' || !item[0] ||
+          typeof item[3] !== 'string' || !item[3]) throw new Error('Favorites lookup: missing media keys');
+      items.push(item);
+    }
+    pageToken = result[1] || null;
+    if (pageToken && seenTokens.has(pageToken)) throw new Error('Favorites lookup: repeated page token');
+    if (pageToken) seenTokens.add(pageToken);
+  } while (pageToken);
+  return items;
+}
+
+export async function favoritePhotos(cdp, tokens, dedupKeys) {
+  if (!dedupKeys.length) return;
+  if (dedupKeys.some(key => typeof key !== 'string' || !key)) throw new Error('Missing replacement dedup key');
+  const prefix = tokens.path.match(/^(\/u\/\d+)/)?.[0] ?? '';
+  const result = await cdp.evaluate(`
+    (async () => {
+      const data = [${JSON.stringify(dedupKeys.map(key => [null, key]))}, [1]];
+      const wrapped = [[['Ftfh0', JSON.stringify(data), null, 'generic']]];
+      const body = 'f.req=' + encodeURIComponent(JSON.stringify(wrapped)) + '&at=' + encodeURIComponent(${JSON.stringify(tokens.at)}) + '&';
+      const params = new URLSearchParams({ rpcids: 'Ftfh0', 'source-path': ${JSON.stringify(`${prefix}/favorites`)},
+        'f.sid': ${JSON.stringify(tokens.fsid)}, bl: ${JSON.stringify(tokens.bl)}, pageId: 'none', rt: 'c' });
+      const response = await fetch(${JSON.stringify(`https://photos.google.com${tokens.path}data/batchexecute?`)} + params,
+        { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/x-www-form-urlencoded;charset=UTF-8' }, body });
+      const text = await response.text();
+      let acknowledged = false;
+      try {
+        const line = text.split('\\n').find(line => line.includes('"wrb.fr"'));
+        const envelope = JSON.parse(line);
+        const entry = envelope.find(row => row?.[0] === 'wrb.fr' && row?.[1] === 'Ftfh0');
+        if (typeof entry?.[2] === 'string') {
+          JSON.parse(entry[2]);
+          acknowledged = true;
+        }
+      } catch {}
+      return { status: response.status, ok: acknowledged && !text.includes('"er"') };
+    })()`);
+  if (result.status !== 200 || !result.ok) throw new Error(`Favorite restoration failed: HTTP ${result.status}`);
+}
+
 export async function archivePhoto(cdp, tokens, mediaKey) {
   const r = await cdp.evaluate(`
     (async () => {
@@ -146,49 +226,42 @@ export async function listAllAlbums(cdp, tokens) {
   if (_albumListCache.value) return _albumListCache.value;
   const accountMatch = tokens.path.match(/^(\/u\/\d+\/)/);
   const accountPrefix = accountMatch ? accountMatch[1] : '/';
-  const albumsUrl = `https://photos.google.com${accountPrefix}albums`;
-  const result = await cdp.evaluate(`
-    (async () => {
-      const resp = await fetch(${JSON.stringify(albumsUrl)}, { credentials: 'include' });
-      if (!resp.ok) return { error: 'HTTP ' + resp.status };
-      const html = await resp.text();
-      const marker = html.indexOf("key: 'ds:5'");
-      if (marker < 0) return { error: 'ds:5 block not found — are you signed in and on google.com/photos?' };
-      const dataPos = html.indexOf('data:', marker);
-      const start = dataPos >= 0 ? html.indexOf('[', dataPos) : -1;
-      if (start < 0) return { error: 'data array not found in ds:5 block' };
-      let depth = 0, inStr = false, strChar = 0, esc = false, end = -1;
-      for (let i = start; i < html.length; i++) {
-        const cc = html.charCodeAt(i);
-        if (esc) { esc = false; continue; }
-        if (inStr) { if (cc === 92) esc = true; else if (cc === strChar) inStr = false; }
-        else {
-          if (cc === 34 || cc === 39) { inStr = true; strChar = cc; }
-          else if (cc === 91 || cc === 123) depth++;
-          else if ((cc === 93 || cc === 125) && --depth === 0) { end = i; break; }
-        }
-      }
-      if (end < 0) return { error: 'bracket matching failed' };
-      try { return { data: JSON.parse(html.slice(start, end + 1)) }; }
-      catch (e) { return { error: 'JSON.parse: ' + e.message }; }
-    })()`);
-
-  if (result?.error) throw new Error(`Albums page: ${result.error}`);
   const albums = [];
-  const entries = Array.isArray(result?.data?.[0]) ? result.data[0] : [];
-  for (const entry of entries) {
-    if (!Array.isArray(entry)) continue;
-    const albumId = entry[0];
-    if (!albumId || typeof albumId !== 'string') continue;
-    const infoObj = entry.find(e => e && typeof e === 'object' && !Array.isArray(e) && e['72930366']);
-    if (!infoObj) continue;
-    const info = infoObj['72930366'];
-    const title = typeof info?.[1] === 'string' ? info[1] : `(untitled ${albumId.slice(-6)})`;
-    const count = typeof info?.[3] === 'number' ? info[3] : null;
-    // info[0]: 1 = personal album, 4 = shared/collaborative album
-    const isShared = info?.[0] === 4;
-    albums.push({ albumId, title, count, ...(isShared ? { isShared: true } : {}) });
-  }
+  const albumIds = new Set();
+  const pageTokens = new Set();
+  let pageToken = null;
+  do {
+    // The /albums HTML bootstrap contains only the first page, even below 100 rows.
+    const result = await callRpc(cdp, 'Z5xsfc',
+      [pageToken, null, null, null, 1, null, null, 100, [2], 5], tokens,
+      { sourcePath: `${accountPrefix}albums` });
+    // Google may end the traversal with an empty payload rather than [[], null].
+    if (Array.isArray(result) && result.length === 0) break;
+    if (!Array.isArray(result?.[0]) ||
+        (result[1] != null && typeof result[1] !== 'string')) {
+      throw new Error('Album discovery: invalid page response');
+    }
+    for (const entry of result[0]) {
+      if (!Array.isArray(entry)) continue;
+      const albumId = entry[0];
+      if (!albumId || typeof albumId !== 'string' || albumIds.has(albumId)) continue;
+      const infoObj = entry.find(e => e && typeof e === 'object' && !Array.isArray(e) && e['72930366']);
+      if (!infoObj) continue;
+      const info = infoObj['72930366'];
+      const title = typeof info?.[1] === 'string' ? info[1] : `(untitled ${albumId.slice(-6)})`;
+      const count = typeof info?.[3] === 'number' ? info[3] : null;
+      // info[0]: 1 = personal album, 4 = shared/collaborative album
+      const isShared = info?.[0] === 4;
+      albums.push({ albumId, title, count, ...(isShared ? { isShared: true } : {}) });
+      albumIds.add(albumId);
+    }
+    pageToken = result[1] || null;
+    if (pageToken && pageTokens.has(pageToken)) {
+      throw new Error('Album discovery: repeated page token');
+    }
+    if (pageToken) pageTokens.add(pageToken);
+  } while (pageToken);
+  // Publish only a complete traversal; failed requests must be retried from page one.
   _albumListCache.value = albums;
   return albums;
 }

@@ -2,6 +2,11 @@ import { connectCdp } from '../lib/cdp.mjs';
 import { getTokens, callRpc, enumerateAll, enumerateAlbumCached, batchQuotaInfo, listAllAlbums, clearAlbumsCache } from '../lib/rpc.mjs';
 import { readManifest, writeManifest } from '../lib/manifest.mjs';
 import { log, opStart, opEnd } from '../lib/sse.mjs';
+import { downloadMissingItems, validAlbumIds } from './downloadStep.mjs';
+import { activeBatchPlan, metadataPlan, migrationItems, needsRecovery, readBatchLimits, scanFilterPlan } from '../lib/batch.mjs';
+import { hasScanFilters, matchesCaptureDate, matchesMediaType, readScanFilters } from '../lib/scanFilters.mjs';
+import { applyQuotaEdits } from '../lib/mediaMetadata.mjs';
+import { snapshotFavorites } from '../lib/favorites.mjs';
 
 async function enumerateLibrary(cdp, tokens) {
   const items = [];
@@ -172,6 +177,9 @@ export async function scanStep({ albumIds } = {}) {
     const newEntries = buildQuotaManifestEntries(quotaInfos, existingKeys, dedupMap, albumToKeys, albumTitleMap, archivedKeys, archiveScanned, albumToForeignKeys, albumSharedMap);
     manifest.push(...newEntries);
 
+    log('Saving favorite selections...');
+    await snapshotFavorites(cdp, tokens, manifest.filter(i => i.consumesQuota));
+
     if (archivedKeys.size) {
       for (const item of manifest) {
         if (!item.isArchived && (archivedKeys.has(item.mediaKey) || (item.dedupKey && archivedKeys.has(item.dedupKey)))) {
@@ -229,30 +237,78 @@ async function enrichDedupKeys(cdp, tokens, manifest) {
   return enriched;
 }
 
-export async function scanFullStep({ albumIds } = {}) {
+export async function scanFullStep({ albumIds, downloadOriginals = false, fetchEdits = false, limits, filters } = {}) {
   clearAlbumsCache(); // fresh fetch on every explicit scan
   const scanAll = !albumIds?.length;
   opStart('scan-full');
-  const cdp = await connectCdp();
+  let cdp;
   try {
+    const scanFilters = readScanFilters(scanAll ? filters : undefined);
+    const filtered = hasScanFilters(scanFilters);
+    if (fetchEdits && !downloadOriginals) {
+      throw new Error('Enable automatic downloads to fetch manual date and GPS edits');
+    }
+    if (downloadOriginals) {
+      if (!scanAll && !validAlbumIds(albumIds)) throw new Error('Select valid albums or scan the whole library');
+      readBatchLimits(limits);
+    }
+    cdp = await connectCdp();
     const tokens = await getTokens(cdp);
+    const manifest = readManifest();
+    const filterPlan = scanFilterPlan(manifest);
+    const batch = activeBatchPlan(manifest);
+    const sameFilters = scanAll && filterPlan && filterPlan.path === tokens.path &&
+      JSON.stringify(filterPlan.filters) === JSON.stringify(scanFilters);
+    if ((batch && (filtered || filterPlan) && !sameFilters) ||
+        ((filtered || filterPlan) && !sameFilters && manifest.some(needsRecovery))) {
+      throw new Error('Finish and reset the current migration before changing the scan filters');
+    }
+    const editsActive = Boolean(metadataPlan(manifest)?.write);
+    if (downloadOriginals && fetchEdits !== editsActive && (batch || manifest.some(needsRecovery))) {
+      throw new Error('Finish and reset the current migration before changing the date/GPS metadata option');
+    }
     log(`Scanning... (account: ${tokens.path})`);
 
     const { rawItems, albumToKeys, albumToForeignKeys = new Map(), albumSharedMap = new Map(), albumTitleMap, archivedKeys = new Set(), archiveScanned = false } = scanAll
       ? await enumerateLibrary(cdp, tokens)
       : await enumerateSelectedAlbums(cdp, tokens, albumIds);
 
-    const uniqueItems = deduplicateItems(rawItems);
+    const uniqueItems = deduplicateItems(rawItems.filter(i => matchesCaptureDate(i, scanFilters)));
     log(`${uniqueItems.length} unique items. Checking quota...`);
 
     const dedupMap = buildDedupMap(uniqueItems);
     const mediaKeys = uniqueItems.map(i => i?.[0]).filter(Boolean);
-    const quotaInfos = await batchQuotaInfo(cdp, tokens, mediaKeys);
+    const timeline = new Map(uniqueItems.map(i => [i[0], i]));
+    const quotaInfos = (await batchQuotaInfo(cdp, tokens, mediaKeys)).filter(qi =>
+      matchesMediaType(timeline.get(qi?.[0]), qi?.[2] ?? '', scanFilters));
 
-    const manifest = readManifest();
     const existingKeys = new Set(manifest.map(m => m.dedupKey || m.mediaKey));
     const newEntries = buildQuotaManifestEntries(quotaInfos, existingKeys, dedupMap, albumToKeys, albumTitleMap, archivedKeys, archiveScanned, albumToForeignKeys, albumSharedMap);
     manifest.push(...newEntries);
+
+    log('Saving favorite selections...');
+    await snapshotFavorites(cdp, tokens, manifest.filter(i => i.consumesQuota));
+
+    if (fetchEdits) {
+      const quotaByKey = new Map(quotaInfos.filter(qi => qi?.[0]).map(qi => [qi[0], qi]));
+      for (const item of manifest) {
+        const qi = quotaByKey.get(item.mediaKey);
+        if (qi) applyQuotaEdits(item, qi);
+      }
+    }
+
+    const matchingQuota = quotaInfos.filter(qi => qi?.[30]?.[0] === 1);
+    const matchingIds = new Set(matchingQuota.map(qi => dedupMap.get(qi[0]) || qi[0]));
+    const matchingMediaKeys = new Set(matchingQuota.map(qi => qi[0]));
+    if (filtered || filterPlan) {
+      for (const item of manifest) {
+        delete item.scanFilterPlan;
+        if (filtered && (matchingMediaKeys.has(item.mediaKey) || matchingIds.has(item.dedupKey || item.mediaKey) ||
+            (sameFilters && item.inScanFilter && needsRecovery(item)))) item.inScanFilter = true;
+        else delete item.inScanFilter;
+      }
+      if (filtered && manifest.length) manifest[0].scanFilterPlan = { path: tokens.path, filters: scanFilters };
+    }
 
     if (archivedKeys.size) {
       for (const item of manifest) {
@@ -262,6 +318,11 @@ export async function scanFullStep({ albumIds } = {}) {
       }
     }
 
+    if (downloadOriginals) {
+      for (const item of manifest) { if (item.metadataPlan) delete item.metadataPlan; }
+      if (fetchEdits && manifest.length) manifest[0].metadataPlan = { write: true };
+    }
+
     writeManifest(manifest);
     const archivedCount = manifest.filter(i => i.consumesQuota && i.isArchived).length;
     log(`Scan: ${newEntries.length} new quota items. Total: ${manifest.filter(i => i.consumesQuota).length}${archivedCount ? ` (${archivedCount} archived)` : ''}`, 'success');
@@ -269,14 +330,16 @@ export async function scanFullStep({ albumIds } = {}) {
     await enrichDedupKeys(cdp, tokens, manifest);
     await saveAlbumMemberships(cdp, manifest, albumIds);
 
-    const totalQuota = manifest.filter(i => i.consumesQuota).length;
-    const summary = `Done. ${totalQuota} quota items ready for processing.`;
-    log(summary, 'success');
-    opEnd('scan-full', true, summary);
-    return { ok: true, added: newEntries.length };
+    const download = downloadOriginals ? await downloadMissingItems(cdp, tokens, manifest, filtered
+      ? uniqueItems.filter(i => matchingMediaKeys.has(i[0])) : rawItems, { albumIds, limits, filters: scanFilters }) : null;
+    const totalQuota = migrationItems(manifest).filter(i => i.consumesQuota).length;
+    const summary = `Scan complete. ${totalQuota} quota items found.${download ? ` ${download.summary}` : ''}`;
+    const ok = download?.ok ?? true;
+    opEnd('scan-full', ok, summary);
+    return { ok, added: newEntries.length, download };
   } catch (err) {
     log(`Scan failed: ${err.message}`, 'error');
     opEnd('scan-full', false, err.message);
     return { ok: false, error: err.message };
-  } finally { cdp.close(); }
+  } finally { cdp?.close(); }
 }
