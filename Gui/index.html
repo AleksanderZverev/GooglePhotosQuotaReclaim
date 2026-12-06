@@ -402,9 +402,10 @@ button.small { padding: 4px 12px; font-size: 12px; }
         <div class="step">
           <div class="step-num" id="snum-6">6</div>
           <div class="step-info">
-            <div class="step-name" id="step6-name">Restore Albums &amp; Archives</div>
-            <div class="step-desc" id="step6-desc">Put photos back into their original albums · re-archive photos that were archived</div>
+            <div class="step-name" id="step6-name">Restore Albums, Favorites &amp; Archives</div>
+            <div class="step-desc" id="step6-desc">Restore original albums and favorites · re-archive photos that were archived</div>
             <div class="step-stat pending" id="sstat-6">Verify first</div>
+            <div class="step-stat" id="favorites-stat" hidden></div>
           </div>
           <button class="small step-btn" id="btn-restore-albums" onclick="runOp('restore-albums')" disabled>Restore</button>
         </div>
@@ -602,8 +603,9 @@ const LANGS = {
     btnViewUnverified: 'View',
     viewerUnverifiedTitle: 'Not yet verified (awaiting backup)',
 
-    step6Name: 'Restore Albums & Archives',
-    step6Desc: 'Put photos back into their original albums · re-archive photos that were archived',
+    step6Name: 'Restore Albums, Favorites & Archives',
+    step6Desc: 'Restore original albums and favorites · re-archive photos that were archived',
+    favoritesProgress: (done, total) => `Favorites restored: ${done}/${total}`,
     step6Pending1: 'Verify first',
     step6Pending2: (n) => `${n} items ready`,
     step6Done: (n) => `${n} items restored`,
@@ -799,8 +801,9 @@ When you click Load, the app asks Chrome to fetch your album list using the same
     btnViewUnverified: 'Смотреть',
     viewerUnverifiedTitle: 'Не проверены (ожидают бэкап)',
 
-    step6Name: 'Восстановить альбомы и архив',
-    step6Desc: 'Вернуть фото в исходные альбомы · заархивировать фото, которые были в архиве',
+    step6Name: 'Восстановить альбомы, избранное и архив',
+    step6Desc: 'Восстановить исходные альбомы и избранное · вернуть архивные фото в архив',
+    favoritesProgress: (done, total) => `Избранное восстановлено: ${done}/${total}`,
     step6Pending1: 'Сначала проверь',
     step6Pending2: (n) => `Готово: ${n} элементов`,
     step6Done: (n) => `Восстановлено: ${n}`,
@@ -996,8 +999,9 @@ ADB нужен только для шагов <b>Удалить + залить</
     btnViewUnverified: '檢視',
     viewerUnverifiedTitle: '尚未驗證（等待備份）',
 
-    step6Name: '還原相簿與封存',
-    step6Desc: '把照片放回原本的相簿 · 將原本已封存的照片重新封存',
+    step6Name: '還原相簿、最愛與封存',
+    step6Desc: '還原原本的相簿與最愛 · 將原本已封存的照片重新封存',
+    favoritesProgress: (done, total) => `已還原最愛：${done}/${total}`,
     step6Pending1: '請先驗證',
     step6Pending2: (n) => `${n} 個項目就緒`,
     step6Done: (n) => `已還原 ${n} 個項目`,
@@ -1193,8 +1197,9 @@ Pixel 上的 Google 相簿接著會備份這些檔案——而 Pixel 1 有永久
     btnViewUnverified: '查看',
     viewerUnverifiedTitle: '尚未验证（等待备份）',
 
-    step6Name: '还原相册与归档',
-    step6Desc: '把照片放回原来的相册 · 将原本已归档的照片重新归档',
+    step6Name: '还原相册、收藏与归档',
+    step6Desc: '还原原来的相册与收藏 · 将原本已归档的照片重新归档',
+    favoritesProgress: (done, total) => `已还原收藏：${done}/${total}`,
     step6Pending1: '请先验证',
     step6Pending2: (n) => `${n} 个项目就绪`,
     step6Done: (n) => `已还原 ${n} 个项目`,
@@ -1390,8 +1395,9 @@ Pixel 上的 Google 相册接着会备份这些文件——而 Pixel 1 有永久
     btnViewUnverified: '表示',
     viewerUnverifiedTitle: '未確認（バックアップ待ち）',
 
-    step6Name: 'アルバムとアーカイブを復元',
-    step6Desc: '写真を元のアルバムに戻す · 以前アーカイブされていた写真を再アーカイブ',
+    step6Name: 'アルバム・お気に入り・アーカイブを復元',
+    step6Desc: '元のアルバムとお気に入りを復元 · アーカイブ済みの写真を再アーカイブ',
+    favoritesProgress: (done, total) => `お気に入りを復元：${done}/${total}`,
     step6Pending1: '先に確認してください',
     step6Pending2: (n) => `${n} 件の準備完了`,
     step6Done: (n) => `${n} 件を復元済み`,
@@ -1887,7 +1893,7 @@ function updateStepDoneFromStats(s) {
   if ((s.downloaded ?? 0) > 0 && s.downloaded >= s.quota) markDone(3);
   if ((s.trashed ?? 0) > 0) markDone(4);
   if ((s.verified ?? 0) > 0) markDone(5);
-  if ((s.restored ?? 0) > 0) markDone(6);
+  if (((s.restored ?? 0) > 0 || (s.favoritesRestored ?? 0) > 0) && !(s.favoritesPending > 0)) markDone(6);
 }
 
 function updateStepStats(s) {
@@ -1926,8 +1932,14 @@ function updateStepStats(s) {
   else setStat('sstat-5', t('step5Pending1'), 'pending');
 
   if (s.restored > 0) setStat('sstat-6', t('step6Done', s.restored));
+  else if (s.favoritesRestored > 0 && !s.favoritesPending) setStat('sstat-6', t('favoritesProgress', s.favoritesRestored, s.favoritesSaved));
   else if (s.verified > 0) setStat('sstat-6', t('step6Pending2', s.verified));
   else setStat('sstat-6', t('step6Pending1'), 'pending');
+
+  const favoritesStat = document.getElementById('favorites-stat');
+  favoritesStat.hidden = !(s.favoritesSaved > 0);
+  favoritesStat.textContent = t('favoritesProgress', s.favoritesRestored ?? 0, s.favoritesSaved ?? 0);
+  favoritesStat.className = `step-stat${s.favoritesPending > 0 ? ' warn' : ''}`;
 
   if (s.trashed > 0) setStat('sstat-7', t('step7Ready', s.trashed));
   else setStat('sstat-7', t('step7Pending'), 'pending');

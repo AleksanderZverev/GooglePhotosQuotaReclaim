@@ -6,6 +6,7 @@ import { downloadMissingItems, validAlbumIds } from './downloadStep.mjs';
 import { activeBatchPlan, metadataPlan, migrationItems, needsRecovery, readBatchLimits, scanFilterPlan } from '../lib/batch.mjs';
 import { hasScanFilters, matchesCaptureDate, matchesMediaType, readScanFilters } from '../lib/scanFilters.mjs';
 import { applyQuotaEdits } from '../lib/mediaMetadata.mjs';
+import { snapshotFavorites } from '../lib/favorites.mjs';
 
 async function enumerateLibrary(cdp, tokens) {
   const items = [];
@@ -176,6 +177,9 @@ export async function scanStep({ albumIds } = {}) {
     const newEntries = buildQuotaManifestEntries(quotaInfos, existingKeys, dedupMap, albumToKeys, albumTitleMap, archivedKeys, archiveScanned, albumToForeignKeys, albumSharedMap);
     manifest.push(...newEntries);
 
+    log('Saving favorite selections...');
+    await snapshotFavorites(cdp, tokens, manifest.filter(i => i.consumesQuota));
+
     if (archivedKeys.size) {
       for (const item of manifest) {
         if (!item.isArchived && (archivedKeys.has(item.mediaKey) || (item.dedupKey && archivedKeys.has(item.dedupKey)))) {
@@ -281,6 +285,9 @@ export async function scanFullStep({ albumIds, downloadOriginals = false, fetchE
     const existingKeys = new Set(manifest.map(m => m.dedupKey || m.mediaKey));
     const newEntries = buildQuotaManifestEntries(quotaInfos, existingKeys, dedupMap, albumToKeys, albumTitleMap, archivedKeys, archiveScanned, albumToForeignKeys, albumSharedMap);
     manifest.push(...newEntries);
+
+    log('Saving favorite selections...');
+    await snapshotFavorites(cdp, tokens, manifest.filter(i => i.consumesQuota));
 
     if (fetchEdits) {
       const quotaByKey = new Map(quotaInfos.filter(qi => qi?.[0]).map(qi => [qi[0], qi]));

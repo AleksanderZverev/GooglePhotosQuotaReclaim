@@ -5,6 +5,7 @@ import { getTokens, enumerateAll, listAllAlbums, quotaInfo } from '../lib/rpc.mj
 import { readManifest, writeManifest } from '../lib/manifest.mjs';
 import { metadataPlan, migrationItems } from '../lib/batch.mjs';
 import { applyQuotaEdits, hasEdits, writeMediaMetadata } from '../lib/mediaMetadata.mjs';
+import { snapshotFavorites } from '../lib/favorites.mjs';
 import { adb, adbAsync, checkAdb, safeName, pixelMediaPath, scanPixelMedia } from '../lib/adb.mjs';
 import { log, opStart, opEnd, isStopRequested } from '../lib/sse.mjs';
 
@@ -245,6 +246,9 @@ export async function trashReuploadStep({ mediaKeys: filterKeys, saveAlbumsFirst
     }
 
     const tokens = await getTokens(cdp);
+    log('Refreshing favorite selections before deletion...');
+    await snapshotFavorites(cdp, tokens, items);
+    writeManifest(manifest);
     const writeMetadata = Boolean(metadataPlan(manifest)?.write);
     let counter = 0;
     let completedCount = 0;

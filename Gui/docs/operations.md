@@ -135,6 +135,27 @@ All ADB operations prefer a dedicated local server port (`GPHOTOS_ADB_SERVER_POR
 1. Groups items by `albumId`
 2. For each album: calls `E1Cajb` (personal) or `laUYf` (shared) in batches of 50 `newMediaKey`s
 3. Saves `albums[].restored=true` for each successful membership and sets `albumsRestored=true` only once all eligible memberships succeed. Retries skip completed memberships, not partially restored items.
+4. Restores favorites using `Ftfh0` in batches of 50 replacement dedup keys, even for items with no albums. Saves `favoriteRestored` and `favoriteRestoredAt` after each successful batch; failures leave that batch pending and fail the operation.
+5. Re-archives verified replacements that were originally archived.
+
+### Favorite snapshot and recovery
+
+`lib/favorites.mjs` snapshots favorites during both scan entry points and refreshes the
+snapshot for untouched originals before Trash & Push starts any deletion. `EzkLib`
+uses `['Favorites', [[5, '8', 0, 9]], pageToken]`; all pages must succeed before any
+manifest favorite flags change. Matching uses media keys or dedup keys, so album-specific
+media keys work too. Each original receives an explicit `isFavorite` boolean. Already
+trashed or transferred items retain their saved state; unknown state is not treated as false.
+
+Verify saves `newDedupKey` from the matched replacement's timeline entry. Step 6 uses
+only that replacement key, never the original `dedupKey`, since rewriting metadata can
+change the physical file identity. If the key is missing on a previously verified item,
+Restore resolves it by `newMediaKey` in the library and archive before writing favorites.
+Missing replacement keys fail restoration and can be retried.
+
+`needsRecovery()` includes known favorites not yet restored, so reset and batch changes
+preserve unfinished favorite recovery. Older already-trashed records without `isFavorite`
+remain unknown; the app cannot infer their original favorite selections.
 
 ---
 

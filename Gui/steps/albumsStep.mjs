@@ -1,5 +1,5 @@
 import { connectCdp } from '../lib/cdp.mjs';
-import { getTokens, archivePhoto } from '../lib/rpc.mjs';
+import { getTokens, archivePhoto, enumerateAll, favoritePhotos } from '../lib/rpc.mjs';
 import { readManifest, writeManifest } from '../lib/manifest.mjs';
 import { migrationItems } from '../lib/batch.mjs';
 import { log, opStart, opEnd } from '../lib/sse.mjs';
@@ -120,7 +120,40 @@ export async function restoreAlbumsStep() {
       log(`Restored ${totalRestored} items into albums.`, 'success');
     }
 
-    // --- Part 2: Re-archive photos that were originally archived ---
+    // --- Part 2: Restore favorites, including items without any album membership ---
+    const toFavorite = batchItems.filter(i => i.verified && i.newMediaKey && i.isFavorite && !i.favoriteRestored);
+    let favoritedCount = 0;
+    if (toFavorite.length) {
+      const missingKeys = toFavorite.filter(i => !i.newDedupKey);
+      if (missingKeys.length) {
+        // Resume older/partially verified manifests without using the original file's key.
+        const cloudItems = await enumerateAll(cdp, tokens);
+        cloudItems.push(...await enumerateAll(cdp, tokens, { archive: true }));
+        const dedupByMedia = new Map(cloudItems.map(i => [i?.[0], i?.[3]]));
+        for (const item of missingKeys) {
+          const key = dedupByMedia.get(item.newMediaKey);
+          if (key) item.newDedupKey = key;
+        }
+        writeManifest(manifest);
+        if (missingKeys.some(i => !i.newDedupKey)) {
+          throw new Error('Replacement keys unavailable for favorites; retry after backup completes');
+        }
+      }
+      log(`Restoring ${toFavorite.length} favorite selections...`);
+      for (let i = 0; i < toFavorite.length; i += RESTORE_BATCH) {
+        const batch = toFavorite.slice(i, i + RESTORE_BATCH);
+        await favoritePhotos(cdp, tokens, batch.map(item => item.newDedupKey));
+        for (const item of batch) {
+          item.favoriteRestored = true;
+          item.favoriteRestoredAt = new Date().toISOString();
+        }
+        favoritedCount += batch.length;
+        writeManifest(manifest);
+        log(`Favorites restored: ${favoritedCount}/${toFavorite.length}`);
+      }
+    }
+
+    // --- Part 3: Re-archive photos that were originally archived ---
     const toArchive = batchItems.filter(i => i.verified && i.newMediaKey && i.isArchived && !i.archivedRestored);
     let archivedCount = 0;
     if (toArchive.length) {
@@ -145,20 +178,21 @@ export async function restoreAlbumsStep() {
       log(`Archived ${archivedCount}/${toArchive.length} items.`, archivedCount === toArchive.length ? 'success' : 'warn');
     }
 
-    if (!albumItems.length && !toArchive.length) {
-      const msg = 'No items to restore into albums or re-archive';
+    if (!albumItems.length && !toArchive.length && !toFavorite.length) {
+      const msg = 'No album memberships, favorites, or archive status to restore';
       log(msg, 'success');
       opEnd('restore-albums', true, msg);
-      return { ok: true, restored: 0, archived: 0 };
+      return { ok: true, restored: 0, archived: 0, favorited: 0 };
     }
 
     const summary = [
       totalRestored ? `${totalRestored} items restored into albums` : '',
+      favoritedCount ? `${favoritedCount} favorites restored` : '',
       archivedCount ? `${archivedCount} items re-archived` : '',
     ].filter(Boolean).join(', ') + '.';
     log(summary, 'success');
     opEnd('restore-albums', true, summary);
-    return { ok: true, restored: totalRestored, archived: archivedCount };
+    return { ok: true, restored: totalRestored, archived: archivedCount, favorited: favoritedCount };
   } catch (err) {
     log(`Restore albums failed: ${err.message}`, 'error');
     opEnd('restore-albums', false, err.message);

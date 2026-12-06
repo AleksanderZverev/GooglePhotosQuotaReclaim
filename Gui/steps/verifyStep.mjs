@@ -92,7 +92,11 @@ export async function verifyStep() {
         }
         if (!item) continue;
         const key = applyQuotaInfo(item, qi, newMediaKey);
-        if (key) verified.add(key);
+        if (key) {
+          const newDedupKey = mediaToLcxiM.get(newMediaKey)?.[3];
+          if (newDedupKey) item.newDedupKey = newDedupKey;
+          verified.add(key);
+        }
       }
       log(`Progress: checked ${Math.min(i + CHUNK, allMediaKeys.length)}/${allMediaKeys.length}, verified ${verified.size}/${items.length}`);
       if (verified.size >= items.length) break;

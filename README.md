@@ -9,6 +9,7 @@ Reclaim Google Photos storage quota. Finds quota-consuming photos and videos, do
 - **Album preservation** — saves album memberships before deletion and restores them after re-upload
 - **Shared album preservation** — saves shared album memberships before deletion and restores them after re-upload
 - **Archive preservation** — detects archived photos and re-archives them automatically after re-upload
+- **Favorite preservation** — saves starred selections before deletion and restores them on verified replacements in step 6, including items without albums
 - **Automatic transfer to Pixel** — pushes files directly to the device over USB using ADB, no manual copying required
 - **Incremental & resumable** — every step is idempotent; you can stop and continue at any point without losing progress
 - **Parallel processing** — configurable number of concurrent streams for faster trash and re-upload
@@ -64,7 +65,7 @@ Messages such as `adb server version (40) doesn't match this client (41)` follow
 3. **Trash + Reupload** — deletes photos from Google Photos cloud and pushes them to the Pixel via USB *(irreversible step)*
 4. **Wait for backup** — Google Photos on the Pixel backs up the files at the quality configured on the phone: Original quality for Pixel 1, **Storage Saver for Pixel 4 XL**
 5. **Verify** — confirms that each matched replacement is quota-free, at either Original quality or Storage Saver; use the View button to see which ones are still pending
-6. **Restore Albums & Archives** — puts photos back into their original albums and re-archives photos that were archived before
+6. **Restore Albums, Favorites & Archives** — puts photos back into their original albums, restores starred selections, and re-archives photos that were archived before
 7. **Cleanup Pixel** — removes only manifest-tracked, verified migration files from the device's camera roll; other camera files are retained
 
 ## First trial on Pixel 4 XL (Storage Saver)
@@ -93,12 +94,23 @@ A file in several selected albums downloads once. Use **Stop** to finish the cur
 
 **Media type** defaults to **Both**; choose **Images** or **Videos** to narrow the scan. **Date period** uses the capture date shown on the Google Photos timeline, using UTC when no capture offset is available. Both endpoints are inclusive, and either can be left blank. Items with an unknown capture date are excluded when a date bound is set. Filters cover the library and archive and also work without automatic downloads. With a filtered scan, **Download missing** and the migration steps use the saved selection; to change filters in an active batch, finish it and reset first.
 
+## Favorite preservation
+
+Favorites are preserved automatically, independently of the date/GPS option. Scan saves the
+favorite state, and Trash & Push refreshes it before deleting any untouched originals. If the
+lookup fails, deletion does not start. Step 6 restores favorites only on verified replacements;
+its progress counter shows favorites separately from album memberships. Successful batches
+are saved, so rerunning Restore retries only unfinished favorites. Keep the manifest until
+restoration finishes; normal Reset blocks while known favorites still need restoration.
+Already-trashed items from older versions without a saved favorite state cannot have their
+original selections reconstructed automatically.
+
 ## Development checks
 
 Install dependencies first with `cd Gui && npm install` (includes `ws` and the bundled ExifTool). Then run the focused offline regression checks from the repository root with:
 
 ```sh
-node --experimental-vm-modules --test Gui/tests/pixel-workflow.test.mjs Gui/tests/album-download.test.mjs Gui/tests/metadata.test.mjs
+node --experimental-vm-modules --test Gui/tests/*.test.mjs
 ```
 
 These mock Google Photos and ADB; they do not access your account or phone. An actual small-device trial is still needed to check backup and metadata behavior.

@@ -124,6 +124,60 @@ export async function quotaInfo(cdp, tokens, mediaKey) {
   return results.find(qi => qi?.[0] === mediaKey) ?? results[0] ?? null;
 }
 
+export async function listFavoriteItems(cdp, tokens) {
+  const items = [];
+  const seenTokens = new Set();
+  const prefix = tokens.path.match(/^(\/u\/\d+)/)?.[0] ?? '';
+  let pageToken = null;
+  do {
+    const result = await callRpc(cdp, 'EzkLib', ['Favorites', [[5, '8', 0, 9]], pageToken],
+      tokens, { sourcePath: `${prefix}/favorites` });
+    if (Array.isArray(result) && result.length === 0) break;
+    if (!Array.isArray(result?.[0]) ||
+        (result[1] != null && typeof result[1] !== 'string')) {
+      throw new Error('Favorites lookup: invalid page response');
+    }
+    for (const item of result[0]) {
+      if (!Array.isArray(item) || typeof item[0] !== 'string' || !item[0] ||
+          typeof item[3] !== 'string' || !item[3]) throw new Error('Favorites lookup: missing media keys');
+      items.push(item);
+    }
+    pageToken = result[1] || null;
+    if (pageToken && seenTokens.has(pageToken)) throw new Error('Favorites lookup: repeated page token');
+    if (pageToken) seenTokens.add(pageToken);
+  } while (pageToken);
+  return items;
+}
+
+export async function favoritePhotos(cdp, tokens, dedupKeys) {
+  if (!dedupKeys.length) return;
+  if (dedupKeys.some(key => typeof key !== 'string' || !key)) throw new Error('Missing replacement dedup key');
+  const prefix = tokens.path.match(/^(\/u\/\d+)/)?.[0] ?? '';
+  const result = await cdp.evaluate(`
+    (async () => {
+      const data = [${JSON.stringify(dedupKeys.map(key => [null, key]))}, [1]];
+      const wrapped = [[['Ftfh0', JSON.stringify(data), null, 'generic']]];
+      const body = 'f.req=' + encodeURIComponent(JSON.stringify(wrapped)) + '&at=' + encodeURIComponent(${JSON.stringify(tokens.at)}) + '&';
+      const params = new URLSearchParams({ rpcids: 'Ftfh0', 'source-path': ${JSON.stringify(`${prefix}/favorites`)},
+        'f.sid': ${JSON.stringify(tokens.fsid)}, bl: ${JSON.stringify(tokens.bl)}, pageId: 'none', rt: 'c' });
+      const response = await fetch(${JSON.stringify(`https://photos.google.com${tokens.path}data/batchexecute?`)} + params,
+        { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/x-www-form-urlencoded;charset=UTF-8' }, body });
+      const text = await response.text();
+      let acknowledged = false;
+      try {
+        const line = text.split('\\n').find(line => line.includes('"wrb.fr"'));
+        const envelope = JSON.parse(line);
+        const entry = envelope.find(row => row?.[0] === 'wrb.fr' && row?.[1] === 'Ftfh0');
+        if (typeof entry?.[2] === 'string') {
+          JSON.parse(entry[2]);
+          acknowledged = true;
+        }
+      } catch {}
+      return { status: response.status, ok: acknowledged && !text.includes('"er"') };
+    })()`);
+  if (result.status !== 200 || !result.ok) throw new Error(`Favorite restoration failed: HTTP ${result.status}`);
+}
+
 export async function archivePhoto(cdp, tokens, mediaKey) {
   const r = await cdp.evaluate(`
     (async () => {

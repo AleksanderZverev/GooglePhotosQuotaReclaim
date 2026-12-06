@@ -20,8 +20,10 @@ async function load(file, overrides = {}) {
       getTokens: async () => ({ path: '/', at: '', fsid: '', bl: '' }),
       enumerateAll: async () => [], listAllAlbums: async () => [],
       batchQuotaInfo: async () => [], quotaInfo: async () => null, archivePhoto: async () => {},
+      favoritePhotos: async () => {},
     },
     '../lib/manifest.mjs': { readManifest: () => [], writeManifest() {} },
+    '../lib/favorites.mjs': { snapshotFavorites: async () => {} },
     '../lib/sse.mjs': { log() {}, opStart() {}, opEnd() {}, isStopRequested: () => false },
     '../lib/config.mjs': { DOWNLOADS_DIR: '/downloads' },
     '../lib/adb.mjs': {
@@ -100,6 +102,9 @@ test('scan stores manual date and GPS edits and persists the metadata plan', asy
   }];
   const { scanFullStep } = await load('../steps/scanStep.mjs', {
     '../lib/manifest.mjs': { readManifest: () => manifest, writeManifest() {} },
+    '../lib/favorites.mjs': { snapshotFavorites: async (_, __, items) => {
+      for (const item of items) item.isFavorite = item.mediaKey === 'new';
+    } },
     '../lib/rpc.mjs': {
       clearAlbumsCache() {}, getTokens: async () => ({ path: '/' }), listAllAlbums: async () => [],
       enumerateAll: async (_, __, options) => options?.archive ? [] : raw,
@@ -128,6 +133,8 @@ test('scan stores manual date and GPS edits and persists the metadata plan', asy
   assert.equal(added.captureOffsetMs, 3600000);
   assert.equal(added.latitude, edits.new.lat);
   assert.equal(added.longitude, edits.new.lon);
+  assert.equal(added.isFavorite, true);
+  assert.equal(existing.isFavorite, false);
   assert.deepEqual(batch.metadataPlan(manifest), { write: true });
   assert.equal(manifestStats(manifest).metadataEdits, true);
 });
@@ -178,13 +185,14 @@ test('verification accepts quota-free Storage Saver and Original, but rejects ch
     '../lib/manifest.mjs': { readManifest: () => manifest, writeManifest() {} },
     '../lib/rpc.mjs': {
       getTokens: async () => ({}),
-      enumerateAll: async () => qis.map(qi => [qi[0]]),
+      enumerateAll: async () => qis.map(qi => [qi[0], null, null, `dedup-${qi[0]}`]),
       batchQuotaInfo: async () => qis,
     },
   });
   assert.equal((await verifyStep()).verified, 3);
   assert.deepEqual(manifest.map(i => i.verified), [true, true, true, false, false, false, false, false]);
   assert.equal(manifest[0].newMediaKey, 'new-0');
+  assert.equal(manifest[0].newDedupKey, 'dedup-new-0');
   assert.equal(manifest[0].verifyNote, undefined);
   assert.match(manifest[3].verifyNote, /Still takes space/);
   assert.match(manifest[4].verifyNote, /unavailable/);
@@ -214,6 +222,80 @@ test('album retry retains the first membership and retries only the failed album
   assert.equal((await restoreAlbumsStep()).ok, true);
   assert.deepEqual(requests, ['first', 'second', 'second']);
   assert.equal(item.albumsRestored, true);
+});
+
+test('favorite lookup failure stops Trash & Push before any deletion or transfer', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gphotos-favorites-'));
+  const file = path.join(dir, 'photo.jpg');
+  fs.writeFileSync(file, 'original');
+  try {
+    const item = { mediaKey: 'old', dedupKey: 'old-dedup', consumesQuota: true, downloaded: true, downloadedAs: file };
+    const { trashReuploadStep } = await load('../steps/trashReuploadStep.mjs', {
+      '../lib/manifest.mjs': { readManifest: () => [item], writeManifest() {} },
+      '../lib/favorites.mjs': { snapshotFavorites: async () => { throw new Error('Favorites lookup failed'); } },
+      '../lib/cdp.mjs': { connectCdp: async () => ({ close() {}, evaluate: async () => assert.fail('Deletion must not run') }) },
+      '../lib/adb.mjs': { checkAdb: () => true, adb() {}, adbAsync: async () => assert.fail('Transfer must not run'),
+        safeName: name => name, pixelMediaPath: name => name, scanPixelMedia: async () => {} },
+    });
+    const result = await trashReuploadStep({ saveAlbumsFirst: false });
+    assert.equal(result.ok, false);
+    assert.match(result.error, /Favorites lookup failed/);
+    assert.equal(item.trashedAt, undefined);
+    assert.equal(item.isFavorite, undefined);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('favorites restore without albums, use verified replacement keys, and retry only unfinished batches', async () => {
+  const manifest = Array.from({ length: 51 }, (_, n) => ({
+    mediaKey: `old-${n}`, dedupKey: `old-dedup-${n}`, newMediaKey: `new-${n}`,
+    newDedupKey: `new-dedup-${n}`, verified: true, isFavorite: true, downloadBatch: true,
+  }));
+  manifest[0].batchPlan = { maxItems: 60 };
+  manifest.push({ verified: true, newMediaKey: 'plain', isFavorite: false, downloadBatch: true });
+  manifest.push({ newMediaKey: 'unverified', isFavorite: true, downloadBatch: true });
+  manifest.push({ verified: true, newMediaKey: 'outside-batch', isFavorite: true });
+  let fail = true;
+  const writes = [];
+  const { restoreAlbumsStep } = await load('../steps/albumsStep.mjs', {
+    '../lib/manifest.mjs': { readManifest: () => manifest, writeManifest() {} },
+    '../lib/rpc.mjs': {
+      getTokens: async () => ({}), enumerateAll: async () => [], archivePhoto: async () => {},
+      favoritePhotos: async (_, __, keys) => {
+        writes.push(Array.from(keys));
+        if (keys.includes('new-dedup-50') && fail) throw new Error('Try again');
+      },
+    },
+  });
+  assert.equal((await restoreAlbumsStep()).ok, false);
+  assert.equal(manifest.filter(i => i.favoriteRestored).length, 50);
+  fail = false;
+  assert.equal((await restoreAlbumsStep()).favorited, 1);
+  assert.equal((await restoreAlbumsStep()).favorited, 0);
+  assert.deepEqual(writes.map(keys => keys.length), [50, 1, 1]);
+  assert.ok(writes.flat().every(key => key.startsWith('new-dedup-')));
+  assert.equal(manifest[51].favoriteRestored, undefined);
+  assert.equal(manifest[52].favoriteRestored, undefined);
+  assert.equal(manifest[53].favoriteRestored, undefined);
+});
+
+test('favorite restore resolves missing replacement dedup keys from archive, never using originals', async () => {
+  const item = { mediaKey: 'old', dedupKey: 'old-dedup', newMediaKey: 'new', verified: true, isFavorite: true };
+  const writes = [];
+  let available = false;
+  const { restoreAlbumsStep } = await load('../steps/albumsStep.mjs', {
+    '../lib/manifest.mjs': { readManifest: () => [item], writeManifest() {} },
+    '../lib/rpc.mjs': {
+      getTokens: async () => ({}), archivePhoto: async () => {},
+      enumerateAll: async (_, __, options = {}) => options.archive && available ? [['new', null, null, 'replacement-dedup']] : [],
+      favoritePhotos: async (_, __, keys) => writes.push(Array.from(keys)),
+    },
+  });
+  assert.equal((await restoreAlbumsStep()).ok, false);
+  assert.equal(writes.length, 0);
+  available = true;
+  assert.equal((await restoreAlbumsStep()).favorited, 1);
+  assert.equal(item.newDedupKey, 'replacement-dedup');
+  assert.deepEqual(writes, [['replacement-dedup']]);
 });
 
 async function mockAdb(handler) {

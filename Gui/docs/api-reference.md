@@ -19,7 +19,12 @@ Server-Sent Events stream. Connect once; stays open.
 | `opStart`      | `name: string`                              | Operation begins                  |
 | `opEnd`        | `name: string`, `ok: boolean`, `summary: string` | Operation finishes           |
 
-`ManifestStats`: `{ total, quota, downloaded, enriched, albumsSaved, trashed, pendingPush, verified, restored }`
+`ManifestStats`: `{ total, quota, downloaded, enriched, albumsSaved, trashed, pendingPush, verified, restored, favoritesSaved, favoritesRestored, favoritesPending }`
+
+`favoritesSaved` counts originally starred items in the active scope; `favoritesRestored`
+counts completed favorite restorations; `favoritesPending` counts verified originally starred
+items awaiting restoration. `POST /api/restore-albums` restores favorites as well as albums
+and archive status, and returns `favorited` alongside `restored` and `archived`.
 
 ---
 

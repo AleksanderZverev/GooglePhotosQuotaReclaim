@@ -181,6 +181,8 @@ Regression coverage: `node --test Gui/tests/album-discovery.test.mjs` (synthetic
 | `lcxiM` | Library/album enum | `[pageToken, albumId\|null, 500, null, mode, 1]` | Items + next page token |
 | `EWgK9e` | Batch quota info | `[[[keys.map(k=>[k])], [opts]]]` | `[0][1]` = quota item array |
 | `Z5xsfc` | List albums | `[pageToken, null, null, null, 1, null, null, 100, [2], 5]` | `[0]` = albums, `[1]` = next token |
+| `EzkLib` | List favorites | `['Favorites', [[5, '8', 0, 9]], pageToken]` | `[0]` = timeline items, `[1]` = next token |
+| `Ftfh0` | Set favorite | `[[[null, replacementDedupKey], ...], [1]]` | Checked HTTP status and RPC envelope/error marker |
 | `XwAOJf` | Trash item | `[null, 1, [dedupKey], 3]` | `status + hasError` |
 | `zy2MWb` | Add to album | `[albumId, [[mediaKey], ...]]` | (checked for error) |
 
