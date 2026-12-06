@@ -26,7 +26,7 @@ export async function downloadMissingItems(cdp, tokens, manifest, albumItems, { 
         (requested.maxBytes != null && requested.maxBytes !== batch.maxBytes)) {
       throw new Error('The active batch keeps its original limits. Finish and reset it before changing limits.');
     }
-    if (active.some(i => i.trashedAt || i.reuploadComplete)) throw new Error('Finish and reset the active batch before downloading more');
+    if (active.some(i => i.trashAttemptedAt || i.trashedAt || i.reuploadComplete)) throw new Error('Finish and reset the active batch before downloading more');
   } else if (requested.maxItems != null || requested.maxBytes != null) {
     if (manifest.some(needsRecovery)) throw new Error('Finish any earlier migration before starting a bounded batch');
     batch = { scope, ...requested };
@@ -37,7 +37,7 @@ export async function downloadMissingItems(cdp, tokens, manifest, albumItems, { 
   }
   const mediaKeys = new Set(albumItems.map(i => i?.[0]).filter(Boolean));
   const dedupKeys = new Set(albumItems.map(i => i?.[3]).filter(Boolean));
-  const candidates = manifest.filter(i => i.consumesQuota && !i.trashedAt && !i.reuploadComplete &&
+  const candidates = manifest.filter(i => i.consumesQuota && !i.trashAttemptedAt && !i.trashedAt && !i.reuploadComplete &&
     (!filtered || i.inScanFilter) &&
     (mediaKeys.has(i.mediaKey) || (i.dedupKey && dedupKeys.has(i.dedupKey))));
   const seen = new Set();

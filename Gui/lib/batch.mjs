@@ -31,7 +31,7 @@ export function metadataPlan(manifest) {
 }
 
 export function needsRecovery(item) {
-  return Boolean((item.trashedAt || item.reuploadComplete) && (!item.verified ||
+  return Boolean(item.trashAttemptedAt || (item.trashedAt || item.reuploadComplete) && (!item.verified ||
     (item.isFavorite && !item.favoriteRestored) ||
     (item.isArchived && !item.archivedRestored) ||
     (item.albums?.some(a => !a.isOtherOwner) && !item.albumsRestored)));

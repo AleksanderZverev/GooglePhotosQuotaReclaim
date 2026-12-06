@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { connectCdp } from '../lib/cdp.mjs';
-import { getTokens, enumerateAll, listAllAlbums, quotaInfo } from '../lib/rpc.mjs';
+import { getTokens, enumerateAll, listAllAlbums, listTrashItems, quotaInfo } from '../lib/rpc.mjs';
 import { readManifest, writeManifest } from '../lib/manifest.mjs';
 import { metadataPlan, migrationItems } from '../lib/batch.mjs';
 import { applyQuotaEdits, hasEdits, writeMediaMetadata } from '../lib/mediaMetadata.mjs';
@@ -225,6 +225,33 @@ async function pushPhotoToPixel(item, { writeMetadata = false } = {}) {
   await scanPixelMedia(pushName);
 }
 
+// Only positive sightings establish location. Absence from Trash does not mean
+// that a write failed (or even that the current account has the original).
+async function reconcileTrashAttempts(cdp, tokens, items, manifest) {
+  const trash = await listTrashItems(cdp, tokens);
+  const trashMediaKeys = new Set(trash.map(row => row[0]));
+  const trashDedupKeys = new Set(trash.map(row => row[3]));
+  const states = new Map();
+  const missing = [];
+  for (const item of items) {
+    if (!trashMediaKeys.has(item.mediaKey) && !trashDedupKeys.has(item.dedupKey)) {
+      missing.push(item);
+      continue;
+    }
+    item.trashedAt = new Date().toISOString();
+    delete item.trashAttemptedAt;
+    states.set(item, 'trash');
+    log(`Confirmed ${item.filename || item.mediaKey} is in Google Photos Trash; resuming transfer without trashing again.`, 'warn');
+  }
+  if (states.size) writeManifest(manifest);
+  const active = missing.length ? new Set([
+    ...await enumerateAll(cdp, tokens),
+    ...await enumerateAll(cdp, tokens, { archive: true }),
+  ].map(row => row?.[0])) : new Set();
+  for (const item of missing) states.set(item, active.has(item.mediaKey) ? 'active' : 'unknown');
+  return states;
+}
+
 export async function trashReuploadStep({ mediaKeys: filterKeys, saveAlbumsFirst = true, emptyTrash = false, concurrency = 3 } = {}) {
   opStart('trash-reupload');
   if (!checkAdb()) {
@@ -233,8 +260,9 @@ export async function trashReuploadStep({ mediaKeys: filterKeys, saveAlbumsFirst
     opEnd('trash-reupload', false, msg);
     return { ok: false, error: msg };
   }
-  const cdp = await connectCdp();
+  let cdp;
   try {
+    cdp = await connectCdp();
     const manifest = readManifest();
     const candidates = migrationItems(manifest).filter(i =>
       i.downloaded && i.downloadedAs && i.dedupKey && !i.reuploadComplete &&
@@ -250,9 +278,10 @@ export async function trashReuploadStep({ mediaKeys: filterKeys, saveAlbumsFirst
       if (offset > 0) item.motionKind = 'native-motion-jpeg';
       else if (offset === 0 || specialMotionExtension.test(ext) || /\.mp\.jpe?g$/i.test(item.filename || item.downloadedAs)) item.motionKind = 'unsupported-motion';
     }
-    const items = candidates.filter(i => i.trashedAt || !i.motionKind ||
+    const canMigrate = i => i.trashedAt || !i.motionKind ||
       (i.motionKind !== 'unsupported-motion' && process.env.GPHOTOS_MIGRATE_MOTION === '1' &&
-        (i.motionKind !== 'heic-live-photo' || process.env.GPHOTOS_CONVERT_HEIC_LIVE === '1')));
+        (i.motionKind !== 'heic-live-photo' || process.env.GPHOTOS_CONVERT_HEIC_LIVE === '1'));
+    const items = candidates.filter(i => i.trashAttemptedAt || i.trashError || canMigrate(i));
     if (items.length !== candidates.length) log(`Leaving ${candidates.length - items.length} motion item(s) in Google Photos (unsupported format or motion migration is disabled).`, 'warn');
     const missing = [];
     for (const item of items) if (!(await checkedDownloadBytes(item))) missing.push(item);
@@ -269,19 +298,33 @@ export async function trashReuploadStep({ mediaKeys: filterKeys, saveAlbumsFirst
       return { ok: true, done: 0 };
     }
     const poolSize = Math.max(1, Math.min(concurrency, 10));
-    log(`${items.length} items to process (concurrency: ${poolSize}).`);
 
+    const tokens = await getTokens(cdp);
+    const retry = items.filter(i => !i.trashedAt && (i.trashAttemptedAt || i.trashError));
+    const retrySet = new Set(retry);
+    if (retry.length) {
+      // Older versions only recorded the error. Keep it protected during recovery too.
+      for (const item of retry) item.trashAttemptedAt ??= new Date().toISOString();
+      writeManifest(manifest);
+      const states = await reconcileTrashAttempts(cdp, tokens, retry, manifest);
+      const unknown = retry.filter(i => states.get(i) === 'unknown');
+      if (unknown.length) throw new Error(`Could not locate ${unknown.length} previously attempted original(s) in Trash, library, or archive. Check the Google Photos account and rerun Trash & Push. Confirmed trashed items can be transferred with Repush to Phone.`);
+    }
+    const ready = items.filter(canMigrate);
+    if (ready.length !== items.length) log(`Leaving ${items.length - ready.length} reconciled motion item(s) in Google Photos (unsupported format or motion migration is disabled).`, 'warn');
+    log(`${ready.length} items to process (concurrency: ${poolSize}).`);
+    const originals = ready.filter(i => !i.trashedAt);
     if (saveAlbumsFirst) {
-      const itemsNeedingAlbums = items.filter(i => !i.albums);
+      const itemsNeedingAlbums = originals.filter(i => !i.albums);
       if (itemsNeedingAlbums.length > 0) {
-        const tokens2 = await getTokens(cdp);
-        await saveAlbumMembershipsForItems(cdp, tokens2, manifest, itemsNeedingAlbums);
+        await saveAlbumMembershipsForItems(cdp, tokens, manifest, itemsNeedingAlbums);
       }
     }
 
-    const tokens = await getTokens(cdp);
-    log('Refreshing favorite selections before deletion...');
-    await snapshotFavorites(cdp, tokens, items);
+    if (originals.length) {
+      log('Refreshing favorite selections before deletion...');
+      await snapshotFavorites(cdp, tokens, originals);
+    }
     writeManifest(manifest);
     const writeMetadata = Boolean(metadataPlan(manifest)?.write);
     let counter = 0;
@@ -290,7 +333,7 @@ export async function trashReuploadStep({ mediaKeys: filterKeys, saveAlbumsFirst
     let totalErrors = 0;
     let wasStopped = false;
     let transferFailed = false;
-    const iter = items[Symbol.iterator]();
+    const iter = ready[Symbol.iterator]();
 
     async function worker() {
       for (;;) {
@@ -310,13 +353,32 @@ export async function trashReuploadStep({ mediaKeys: filterKeys, saveAlbumsFirst
             }
           }
           if (!item.trashedAt) {
-            log(`[${n}/${items.length}] Trashing ${label}...`);
-            await trashPhoto(cdp, tokens, item.dedupKey);
-            item.trashedAt = new Date().toISOString();
-            // Persist before ADB: recovery must not trash this item again after a crash.
-            writeManifest(manifest);
+            log(`[${n}/${ready.length}] Trashing ${label}...`);
+            item.trashAttemptedAt = new Date().toISOString();
+            try { writeManifest(manifest); }
+            catch (err) { transferFailed = true; throw err; }
+            let acknowledged = false;
+            try {
+              await trashPhoto(cdp, tokens, item.dedupKey);
+              acknowledged = true;
+            } catch (err) {
+              log(`Trash request for ${label} did not confirm success; checking its cloud location.`, 'warn');
+              let state;
+              try { state = (await reconcileTrashAttempts(cdp, tokens, [item], manifest)).get(item); }
+              catch (checkError) { log(`Could not check the location of ${label}: ${checkError.message}`, 'warn'); }
+              if (state !== 'trash') {
+                if (state !== 'active') transferFailed = true;
+                throw new Error(`${err.message}; ${state === 'active' ? 'original is still in the library or archive' : 'cloud location could not be confirmed'}. Rerun Trash & Push to reconcile.`);
+              }
+            }
+            if (acknowledged) {
+              item.trashedAt = new Date().toISOString();
+              delete item.trashAttemptedAt;
+              // Persist before ADB: recovery must not trash this item again after a crash.
+              writeManifest(manifest);
+            }
 
-            if (emptyTrash && !item.motionKind) {
+            if (emptyTrash && acknowledged && !retrySet.has(item) && !item.motionKind) {
               try {
                 await permanentDeleteFromTrash(cdp, tokens, item.dedupKey);
                 log(`  Permanently deleted from trash: ${label}`);
@@ -352,7 +414,7 @@ export async function trashReuploadStep({ mediaKeys: filterKeys, saveAlbumsFirst
     writeManifest(manifest);
 
     if (wasStopped) {
-      log(`Stopped. Processed: ${completedCount}/${items.length}, pushed: ${totalDone}, errors: ${totalErrors}.`, 'warn');
+      log(`Stopped. Processed: ${completedCount}/${ready.length}, pushed: ${totalDone}, errors: ${totalErrors}.`, 'warn');
     }
 
     try {
@@ -362,7 +424,7 @@ export async function trashReuploadStep({ mediaKeys: filterKeys, saveAlbumsFirst
     } catch (err) { log(`Could not restart Photos: ${err.message}`, 'warn'); }
 
     const summary = wasStopped
-      ? `Stopped. ${totalDone} pushed, ${totalErrors} errors, ${items.length - completedCount} skipped.`
+      ? `Stopped. ${totalDone} pushed, ${totalErrors} errors, ${ready.length - completedCount} skipped.`
       : `Done: ${totalDone} processed, ${totalErrors} errors.`;
     log(summary, wasStopped || totalErrors > 0 ? 'warn' : 'success');
     opEnd('trash-reupload', !wasStopped && totalErrors === 0, summary);
@@ -371,5 +433,5 @@ export async function trashReuploadStep({ mediaKeys: filterKeys, saveAlbumsFirst
     log(`Trash+Reupload failed: ${err.message}`, 'error');
     opEnd('trash-reupload', false, err.message);
     return { ok: false, error: err.message };
-  } finally { cdp.close(); }
+  } finally { cdp?.close(); }
 }

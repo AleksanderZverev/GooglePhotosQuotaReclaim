@@ -124,6 +124,26 @@ export async function quotaInfo(cdp, tokens, mediaKey) {
   return results.find(qi => qi?.[0] === mediaKey) ?? results[0] ?? null;
 }
 
+export async function listTrashItems(cdp, tokens) {
+  const prefix = tokens.path.match(/^\/u\/\d+/)?.[0] ?? '';
+  const items = [];
+  const seen = new Set();
+  let pageToken = null;
+  do {
+    const data = await callRpc(cdp, 'zy0IHe', [pageToken], tokens, { sourcePath: `${prefix}/trash` });
+    if (!Array.isArray(data) || (data[0] != null && !Array.isArray(data[0])) ||
+        (data[1] != null && typeof data[1] !== 'string')) throw new Error('Invalid Google Photos Trash page');
+    for (const row of data[0] ?? []) {
+      if (typeof row?.[0] !== 'string' || typeof row?.[3] !== 'string') throw new Error('Invalid Google Photos Trash item');
+      items.push(row);
+    }
+    pageToken = data[1] || null;
+    if (pageToken && seen.has(pageToken)) throw new Error('Repeated Google Photos Trash page token');
+    seen.add(pageToken);
+  } while (pageToken);
+  return items;
+}
+
 export async function listFavoriteItems(cdp, tokens) {
   const items = [];
   const seenTokens = new Set();

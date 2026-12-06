@@ -22,6 +22,7 @@ async function load(file, overrides = {}) {
     '../lib/rpc.mjs': {
       getTokens: async () => ({ path: '/', at: '', fsid: '', bl: '' }),
       enumerateAll: async () => [], listAllAlbums: async () => [],
+      listTrashItems: async () => [],
       batchQuotaInfo: async () => [], quotaInfo: async () => null, archivePhoto: async () => {},
       favoritePhotos: async () => {},
     },
@@ -560,6 +561,7 @@ test('Trash & Push refreshes and writes date/GPS metadata into a temporary push 
     '../lib/rpc.mjs': {
       getTokens: async () => ({ at: 'a', fsid: 'f', bl: 'b', path: '/' }),
       enumerateAll: async () => [], listAllAlbums: async () => [],
+      listTrashItems: async () => [],
       quotaInfo: async () => {
         const qi = ['photo', null, 'photo.jpg'];
         qi[3] = refreshed.time;
@@ -644,6 +646,64 @@ test('pending-push statistics expose recovery even when no uploads succeeded', a
   assert.equal(stats.trashed, 0);
   assert.equal(stats.pendingPush, 1);
 });
+
+for (const outcome of ['trash', 'archive', 'unknown']) {
+  test(`Trash & Push reconciles a lost response when the original is in ${outcome}`, async () => {
+    const item = { mediaKey: 'item', dedupKey: 'dedup', filename: 'photo.jpg', consumesQuota: true,
+      downloaded: true, downloadedAs: '/downloads/photo.jpg' };
+    let writes = 0, pushes = 0, waitForRetry = true, location = outcome, saved;
+    const { trashReuploadStep } = await load('../steps/trashReuploadStep.mjs', {
+      fs: { default: { readFileSync: () => Buffer.alloc(4) } },
+      '../lib/downloadFiles.mjs': { checkedDownloadBytes: () => 4 },
+      '../lib/manifest.mjs': { readManifest: () => [item], writeManifest: () => { saved = { ...item }; } },
+      '../lib/rpc.mjs': {
+        getTokens: async () => ({}),
+        listAllAlbums: async () => [], quotaInfo: async () => null,
+        listTrashItems: async () => location === 'trash' ? [['item', null, null, 'dedup']] : [],
+        enumerateAll: async (_, __, opts) => location === 'archive' && opts?.archive ? [['item']] : [],
+      },
+      '../lib/cdp.mjs': { connectCdp: async () => ({ close() {}, evaluate: async expression => {
+        assert.ok(!expression.includes("'source-path': '/trash'"), 'must not permanently delete on recovery');
+        assert.ok(saved.trashAttemptedAt, 'persist attempt before requesting trash');
+        writes++;
+        if (waitForRetry) throw new Error('Failed to fetch');
+        return { status: 200 };
+      } }) },
+      '../lib/adb.mjs': { checkAdb: () => true, safeName: name => name, pixelMediaPath: name => name,
+        scanPixelMedia: async () => {}, adb() {}, adbAsync: async () => {
+          assert.ok(saved.trashedAt, 'persist confirmed trash before pushing');
+          assert.equal(saved.trashAttemptedAt, undefined);
+          pushes++;
+        } },
+    });
+    const opts = { saveAlbumsFirst: false, concurrency: 1 };
+    const first = await trashReuploadStep(opts);
+    assert.equal(writes, 1);
+    if (outcome === 'trash') {
+      assert.equal(first.done, 1);
+      assert.equal(pushes, 1);
+      assert.equal(item.trashError, undefined);
+      return;
+    }
+    assert.equal(first.ok, false);
+    assert.ok(item.trashAttemptedAt);
+    assert.ok(batch.needsRecovery(item));
+    assert.equal(pushes, 0);
+    assert.equal(item.trashedAt, undefined);
+    waitForRetry = false;
+    if (outcome === 'unknown') {
+      assert.match((await trashReuploadStep(opts)).error, /Could not locate/);
+      assert.equal(writes, 1);
+      assert.equal(pushes, 0);
+      // The next run discovers the earlier request did commit after all.
+      location = 'trash';
+    }
+    assert.equal((await trashReuploadStep({ ...opts, emptyTrash: true })).done, 1);
+    assert.equal(writes, outcome === 'archive' ? 2 : 1);
+    assert.equal(pushes, 1);
+    assert.equal(item.trashError, undefined);
+  });
+}
 
 test('Trash & Push blocks a same-size modification to an automatic download before deletion', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gphotos-integrity-'));

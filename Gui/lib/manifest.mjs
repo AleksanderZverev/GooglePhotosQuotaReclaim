@@ -8,7 +8,9 @@ export function readManifest() {
 }
 
 export function writeManifest(data) {
-  fs.writeFileSync(MANIFEST_FILE, JSON.stringify(data, null, 2));
+  const temp = `${MANIFEST_FILE}.${process.pid}.tmp`;
+  fs.writeFileSync(temp, JSON.stringify(data, null, 2));
+  fs.renameSync(temp, MANIFEST_FILE);
 }
 
 export function manifestStats(manifest) {
